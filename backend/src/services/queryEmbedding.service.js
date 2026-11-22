@@ -1,3 +1,4 @@
+const geminiUsage = require('./geminiUsage.service');
 const env = require('../config/env');
 const AppError = require('../utils/appError');
 const { fetchWithRetry } = require('../utils/providerRequest');
@@ -90,7 +91,8 @@ async function embedWithOpenAI(text) {
 }
 
 async function embedWithGemini(text) {
-  if (!env.geminiApiKey) {
+  const key = env.geminiApiKey;
+  if (!key) {
     throw new AppError(
       'GEMINI_API_KEY is required for Gemini embeddings.',
       500,
@@ -117,7 +119,7 @@ async function embedWithGemini(text) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-goog-api-key': env.geminiApiKey,
+          'x-goog-api-key': key,
         },
         body: JSON.stringify({
           model: `models/${model}`,
@@ -145,6 +147,7 @@ async function embedWithGemini(text) {
     throw new AppError('Gemini embedding response was invalid JSON.', 502, 'EMBEDDING_PROVIDER_ERROR');
   }
 
+  geminiUsage.record(key, 'embedding', model, payload.usageMetadata);
   return normalizeEmbeddingVector(payload.embedding?.values, GEMINI_QUERY_EMBEDDING_DIMENSIONS);
 }
 

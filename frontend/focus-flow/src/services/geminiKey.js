@@ -7,10 +7,6 @@ export async function fetchGeminiKeyStatus(fetcher = apiFetch) {
   return (await fetcher('/admin/gemini-key')).data;
 }
 
-export async function stepUpAdmin(password, fetcher = apiFetch) {
-  await fetcher('/auth/step-up', { ...json({ password }), sessionFailure: false });
-}
-
 export async function testGeminiKey(apiKey, fetcher = apiFetch) {
   return (await fetcher('/admin/gemini-key/test', json({ apiKey }))).data;
 }
@@ -46,9 +42,4 @@ export function describeCheck(check) {
 // 後端仍會比對金鑰與 testId，這只是避免送出必定失敗的請求。
 export function canActivate(testResult, now = Date.now()) {
   return Boolean(testResult?.testId) && Date.parse(testResult.expiresAt) > now;
-}
-
-// 需要重新輸入密碼的錯誤：顯示密碼欄，其他錯誤照常顯示訊息。
-export function needsStepUp(error) {
-  return error?.code === 'STEP_UP_REQUIRED';
 }

@@ -31,6 +31,7 @@ function createGeminiProvider({ apiKey, getApiKey, fetchImpl = global.fetch, tim
       const payload = await response.json();
       if (response.status === 429) throw fail('模型服務目前限流或配額已用完。', 'RECUT_PROVIDER_RATE_LIMITED');
       if (!response.ok) throw fail('模型呼叫遭拒絕。', response.status === 404 ? 'RECUT_MODEL_UNAVAILABLE' : [401, 403].includes(response.status) ? 'RECUT_PROVIDER_PERMISSION_DENIED' : 'RECUT_MODEL_FAILED');
+      if (getApiKey && !trialPolicy) require('./geminiUsage.service').record(key, 'recut', model.model, payload.usageMetadata);
       return { output: payload.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text || '').join('') || '',
         modelId: payload.modelVersion || model.model, usageMetadata: payload.usageMetadata || null, ...(reservation ? { trialRequest: reservation } : {}) };
     } catch (error) {
