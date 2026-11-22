@@ -1,3 +1,4 @@
+const geminiUsage = require('./geminiUsage.service');
 const AppError = require('../utils/appError');
 const env = require('../config/env');
 const logger = require('../utils/logger');
@@ -311,7 +312,8 @@ function parseJsonPayload(rawText) {
 
 async function callGemini(prompt) {
   // fail-fast：provider 沒設定就直接錯，不得靜默 fallback 成模板輸出（規格書 7.2）。
-  if (!env.geminiApiKey) {
+  const key = env.geminiApiKey;
+  if (!key) {
     throw new AppError(
       'GEMINI_API_KEY is required for short script generation.',
       500,
@@ -325,7 +327,7 @@ async function callGemini(prompt) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': env.geminiApiKey,
+        'x-goog-api-key': key,
       },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
@@ -339,7 +341,9 @@ async function callGemini(prompt) {
     throw new AppError('Short script generation provider failed.', 502, 'SHORT_SCRIPT_GENERATION_FAILED');
   }
 
-  return extractGeminiText(await response.json());
+  const payload = await response.json();
+  geminiUsage.record(key, 'script', env.geminiChatModel, payload.usageMetadata);
+  return extractGeminiText(payload);
 }
 
 /**

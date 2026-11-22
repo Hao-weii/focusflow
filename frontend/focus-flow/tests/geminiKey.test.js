@@ -5,7 +5,7 @@ import { toChineseErrorMessage } from '../src/utils/errorMessages.js';
 import { navItems, topbarMap, isValidSubPage } from '../src/components/navigationConfig.js';
 import { buildPath, readRoute, resolveSubForRole } from '../src/utils/pageRouting.js';
 import {
-  activateGeminiKey, canActivate, describeCheck, fetchGeminiKeyStatus, needsStepUp, stepUpAdmin, testGeminiKey,
+  activateGeminiKey, canActivate, describeCheck, fetchGeminiKeyStatus, testGeminiKey,
 } from '../src/services/geminiKey.js';
 
 const KEY = 'AIzaFrontendCandidate_0123456789abcd';
@@ -27,26 +27,22 @@ test('API 呼叫只把金鑰放在 POST body，且不寫入瀏覽器儲存', asy
   const fetcher = async (path, options = {}) => { calls.push({ path, options }); return { data: { ok: true } }; };
   try {
     await fetchGeminiKeyStatus(fetcher);
-    await stepUpAdmin('Admin123!', fetcher);
     await testGeminiKey(KEY, fetcher);
     await activateGeminiKey(KEY, 'test-id', fetcher);
   } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
   assert.deepEqual(calls.map((call) => [call.path, call.options.method || 'GET']), [
-    ['/admin/gemini-key', 'GET'], ['/auth/step-up', 'POST'], ['/admin/gemini-key/test', 'POST'], ['/admin/gemini-key/activate', 'POST']]);
-  assert.equal(calls[1].options.sessionFailure, false);
-  assert.deepEqual(JSON.parse(calls[2].options.body), { apiKey: KEY });
-  assert.deepEqual(JSON.parse(calls[3].options.body), { apiKey: KEY, testId: 'test-id' });
+    ['/admin/gemini-key', 'GET'], ['/admin/gemini-key/test', 'POST'], ['/admin/gemini-key/activate', 'POST']]);
+  assert.deepEqual(JSON.parse(calls[1].options.body), { apiKey: KEY });
+  assert.deepEqual(JSON.parse(calls[2].options.body), { apiKey: KEY, testId: 'test-id' });
   assert.ok(calls.every((call) => !call.path.includes(KEY)));
   assert.deepEqual(writes, []);
 });
 
-test('只有未過期的測試結果可以啟用；STEP_UP_REQUIRED 會要求輸入密碼', () => {
+test('只有未過期的測試結果可以啟用', () => {
   const now = Date.parse('2026-11-21T00:00:00Z');
   assert.equal(canActivate(null, now), false);
   assert.equal(canActivate({ testId: 'a', expiresAt: '2026-11-21T00:05:00Z' }, now), true);
   assert.equal(canActivate({ testId: 'a', expiresAt: '2026-11-20T23:59:59Z' }, now), false);
-  assert.equal(needsStepUp({ code: 'STEP_UP_REQUIRED' }), true);
-  assert.equal(needsStepUp({ code: 'GEMINI_KEY_REJECTED' }), false);
   assert.equal(describeCheck({ check: 'embedding', model: 'gemini-embedding-2', dimensions: 3072 }), '向量 gemini-embedding-2：通過（3072 維）');
 });
 

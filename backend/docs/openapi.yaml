@@ -3008,7 +3008,7 @@ paths:
         - Admin
       summary: 在伺服器端測試候選 Gemini 金鑰
       description: |
-        僅限 admin，且需 5 分鐘內的密碼重新驗證（`POST /api/v1/auth/step-up`，cookie session）。
+        限已登入的管理員瀏覽器工作階段，驗證來源及 CSRF 標頭。
         後端依序呼叫固定的 Google 端點：`gemini-embedding-2:embedContent`（必須回 3072 維）與每個設定的生成模型
         `:generateContent`（輸入 `ping`、`maxOutputTokens` 256，須取得文字回覆），第一個失敗即停止。成功時回傳 10 分鐘內有效、
         綁定此金鑰、目前模型設定與目前金鑰版本的 `testId`。不改變正在使用的金鑰。
@@ -3062,7 +3062,7 @@ paths:
         - Admin
       summary: 啟用已測試通過的 Gemini 金鑰
       description: |
-        僅限 admin，且需 5 分鐘內的密碼重新驗證。必須帶同一把金鑰與測試回傳的 `testId`；
+        限已登入的管理員瀏覽器工作階段，驗證來源及 CSRF 標頭。必須帶同一把金鑰與測試回傳的 `testId`；
         測試只能使用一次，金鑰不同、測試過期、模型設定或全站金鑰已在測試後變更時拒絕（需重新測試）。
         先寫入主機本機私有檔（有設定時，原子替換、權限 0600）再切換記憶體中的金鑰，寫入失敗不會改變正在使用的金鑰。
         啟用後，之後的 AI 問答、腳本生成、recut 模型呼叫與新啟動的語音轉文字都使用新金鑰，不必重啟；離線 CLI 不受影響。
@@ -6847,7 +6847,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     GeminiKeyForbidden:
-      description: "`FORBIDDEN`：非 admin；`STEP_UP_REQUIRED`：需重新輸入管理員密碼；`CSRF_REJECTED`：缺少瀏覽器來源標頭。"
+      description: "`FORBIDDEN`：非 admin；`BROWSER_SESSION_REQUIRED`：必須使用瀏覽器工作階段；`CSRF_REJECTED`：缺少瀏覽器來源標頭。"
       content:
         application/json:
           schema:
@@ -7371,8 +7371,32 @@ components:
           writeOnly: true
     GeminiKeyStatus:
       type: object
-      required: [source, activatedAt, persistence, rotationAvailable, storageError, models, modelsError, pendingTest]
+      required: [source, activatedAt, persistence, rotationAvailable, storageError, models, modelsError, pendingTest, usage]
       properties:
+        usage:
+          description: 目前金鑰最近七個台灣日期的正式服務成功回應。用量儲存無法使用時回傳 null。
+          anyOf:
+            - type: 'null'
+            - type: object
+              required: [startedAt, firstDay, incomplete, rows]
+              properties:
+                startedAt: { type: string, format: date-time }
+                firstDay: { type: string, format: date }
+                incomplete: { type: boolean }
+                rows:
+                  type: array
+                  items:
+                    type: object
+                    required: [day, feature, model, calls, tokens, cost, missingTokens, unpriced]
+                    properties:
+                      day: { type: string, format: date }
+                      feature: { type: string, enum: [answer, embedding, script, recut] }
+                      model: { type: string }
+                      calls: { type: integer }
+                      tokens: { type: integer }
+                      cost: { type: number, description: 可估算部分的標準付費牌價美元小計 }
+                      missingTokens: { type: integer }
+                      unpriced: { type: integer }
         source:
           type: string
           enum: [environment, rotated, none]

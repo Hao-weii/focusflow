@@ -1,3 +1,4 @@
+const geminiUsage = require('./geminiUsage.service');
 const env = require('../config/env');
 const AppError = require('../utils/appError');
 const { summarizeTextForLog } = require('../utils/logPreview');
@@ -262,7 +263,8 @@ function logGeminiFailure(error) {
 }
 
 async function generateAnswerWithGemini(question, matches, conversationHistory = null) {
-  if (!env.geminiApiKey) {
+  const key = env.geminiApiKey;
+  if (!key) {
     throw new AppError('GEMINI_API_KEY is required for Gemini answers.', 500, 'ANSWER_PROVIDER_NOT_CONFIGURED');
   }
 
@@ -288,7 +290,7 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': env.geminiApiKey,
+        'x-goog-api-key': key,
       },
       body: JSON.stringify({
         systemInstruction: {
@@ -367,6 +369,7 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
       parseError: error.message,
     });
   }
+  geminiUsage.record(key, 'answer', env.geminiChatModel, payload.usageMetadata);
   const text = extractGeminiText(payload);
 
   if (!text) {

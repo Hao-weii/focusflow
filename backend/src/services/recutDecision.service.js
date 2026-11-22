@@ -20,6 +20,7 @@ function createRecutDecisionPoint({ fetchImpl = global.fetch, apiKey, timeoutMs 
       const error = new AppError('Recut 模型呼叫失敗。', 502, 'RECUT_MODEL_FAILED');
       error.output = raw; error.usageMetadata = body.usageMetadata; throw error;
     }
+    if (apiKey === undefined) require('./geminiUsage.service').record(key, 'recut', model.model, body.usageMetadata);
     return { output: raw, modelId: body.modelVersion || model.model, usageMetadata: body.usageMetadata ?? null };
   };
 }

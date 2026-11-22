@@ -26,11 +26,8 @@ describe('/api/v1/admin/gemini-key', () => {
     assert.equal(result.status, 200);
     return cookieFor(result, 'session');
   }
-  async function steppedUp() {
-    const session = await sessionCookie('admin');
-    const step = await request('/auth/step-up', { method: 'POST', headers: { ...browser, Cookie: session }, body: { password: 'Admin123!' } });
-    assert.equal(step.status, 204);
-    return { ...browser, Cookie: `${session}; ${cookieFor(step, 'stepup')}` };
+  async function adminHeaders() {
+    return { ...browser, Cookie: await sessionCookie('admin') };
   }
 
   const originalFetch = global.fetch;
@@ -76,15 +73,13 @@ describe('/api/v1/admin/gemini-key', () => {
     assert.equal(googleCalls.length, 0);
   });
 
-  it('管理員未重新驗證密碼、Bearer 或缺 CSRF 標頭時不能測試或啟用', async () => {
+  it('管理員使用 Bearer 或缺 CSRF 標頭時不能測試或啟用', async () => {
     const session = await sessionCookie('admin');
     for (const path of ['/admin/gemini-key/test', '/admin/gemini-key/activate']) {
-      const noStep = await request(path, { method: 'POST', headers: { ...browser, Cookie: session }, body: { apiKey: CANDIDATE, testId: '00000000-0000-4000-8000-000000000000' } });
-      assert.equal(noStep.status, 403); assert.equal(noStep.body.error.code, 'STEP_UP_REQUIRED');
       const bearer = await request(path, { method: 'POST', token: session.split('=')[1], body: { apiKey: CANDIDATE } });
       assert.equal(bearer.status, 403);
     }
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const noCsrf = await request('/admin/gemini-key/test', { method: 'POST', headers: { Cookie: headers.Cookie }, body: { apiKey: CANDIDATE } });
     assert.equal(noCsrf.status, 403);
     assert.equal(googleCalls.length, 0);
@@ -92,7 +87,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('GET 回傳契約欄位、no-store，且不含金鑰', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const result = await request('/admin/gemini-key', { headers: { Cookie: headers.Cookie } });
     assert.equal(result.status, 200);
     assert.equal(result.response.headers.get('cache-control'), 'no-store');
@@ -106,7 +101,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('測試 → 啟用：下一次 QA 讀到新金鑰，回應、稽核、狀態都不含金鑰', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const tested = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: CANDIDATE } });
     assert.equal(tested.status, 200);
     assert.equal(tested.response.headers.get('cache-control'), 'no-store');
@@ -134,7 +129,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('未測試、金鑰不同時啟用回 409，金鑰不變', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const untested = await request('/admin/gemini-key/activate', { method: 'POST', headers, body: { apiKey: CANDIDATE, testId: '00000000-0000-4000-8000-000000000000' } });
     assert.equal(untested.status, 409); assert.equal(untested.body.error.code, 'GEMINI_KEY_TEST_REQUIRED');
     const tested = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: CANDIDATE } });
@@ -144,7 +139,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('Google 429 回 429 與可顯示的細節；Google 拒絕回 422；皆不含金鑰', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     googlePlan = { embedding: { status: 429, body: { error: { message: `quota for ${CANDIDATE}` } }, headers: { 'Retry-After': '30' } } };
     const limited = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: CANDIDATE } });
     assert.equal(limited.status, 429);
@@ -157,7 +152,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('管理員測試次數限制回 429 與等待秒數（細節走 publicDetails，production 也會回傳）', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     let last;
     for (let attempt = 0; attempt < 6; attempt += 1) last = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: CANDIDATE } });
     assert.equal(last.status, 429); assert.equal(last.body.error.code, 'GEMINI_KEY_ADMIN_RATE_LIMITED');
@@ -165,7 +160,7 @@ describe('/api/v1/admin/gemini-key', () => {
   });
 
   it('格式錯誤與無法解析的 JSON 不回顯內容', async () => {
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const bad = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: 'short' } });
     assert.equal(bad.status, 400); assert.equal(bad.body.error.code, 'GEMINI_KEY_FORMAT_INVALID');
     const response = await fetch(`${server.baseUrl}/api/v1/admin/gemini-key/test`, { method: 'POST',
@@ -178,7 +173,7 @@ describe('/api/v1/admin/gemini-key', () => {
 
   it('此程序未啟用輪替時回 503，不呼叫 Google', async () => {
     geminiKeyStore.resetForTests();
-    const headers = await steppedUp();
+    const headers = await adminHeaders();
     const result = await request('/admin/gemini-key/test', { method: 'POST', headers, body: { apiKey: CANDIDATE } });
     assert.equal(result.status, 503); assert.equal(result.body.error.code, 'GEMINI_KEY_ROTATION_UNAVAILABLE');
     assert.equal(googleCalls.length, 0);

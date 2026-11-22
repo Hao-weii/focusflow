@@ -40,6 +40,9 @@ async function startServer({ recutRuntimeAdapters } = {}) {
   // Only the server process enables admin key rotation; CLI tools keep their env.
   const geminiKey = await require('./services/geminiKeyStore.service').geminiKeyStore.initialize();
   console.info(`[gemini-key] source=${geminiKey.source} persistence=${geminiKey.persistence}${geminiKey.storageError ? ` storageError=${geminiKey.storageError}` : ''}`);
+  if (geminiKey.persistence === 'file') {
+    require('./services/geminiUsage.service').initialize(env.geminiKeyOverrideFile + '.usage.sqlite');
+  }
   fs.mkdirSync(env.uploadDir, { recursive: true });
   await connectDatabase();
   await migrateVideoFields();
