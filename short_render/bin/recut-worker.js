@@ -32,5 +32,11 @@ async function main(argv = process.argv.slice(2)) {
     process.removeListener('SIGINT', cancel); process.removeListener('SIGTERM', cancel);
   }
 }
-if (require.main === module) main().catch(() => { console.error('RECUT_WORKER_START_FAILED: check the explicit local config.'); process.exitCode = 2; });
+if (require.main === module) main()
+  .catch(() => { console.error('RECUT_WORKER_START_FAILED: check the explicit local config.'); process.exitCode = 2; })
+  .finally(() => {
+    // PM2 keeps an IPC listener alive even after the lease and cleanup finish.
+    // Disconnect only after main settles, so graceful reload can actually exit.
+    if (process.connected) process.disconnect();
+  });
 module.exports = { main };

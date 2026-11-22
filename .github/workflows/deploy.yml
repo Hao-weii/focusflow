@@ -119,6 +119,12 @@ jobs:
                 exit 0
               fi
             fi
+            # Older workers finish draining but stay alive on PM2's IPC channel.
+            # While busy this only sets their drain flag; after cleanup their
+            # signal handler is removed, so another signal releases that process.
+            if [[ "$current" == "$pid" ]]; then
+              kill -USR2 "$pid" 2>/dev/null || true
+            fi
             sleep 5
           done
           echo "Recut worker failed to reload."
