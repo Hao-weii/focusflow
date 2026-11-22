@@ -213,7 +213,7 @@ function resolveSentencePlan(plan, { sentences } = {}) {
       s.t1 = round(Math.min(next?.t0 ?? speechTotal, clipEnd.get(s.clip)));
     }
     const total = round(speechTotal + plan.endCard.seconds);
-    if (speechTotal < 30 || total > 65) throw new Error('speech must be >=30 seconds and total including end card <=65 seconds');
+    if (speechTotal < 30 || speechTotal > 65) throw new Error('speech must be 30-65 seconds; end card duration is additional');
     return { resolved: { clips, scenes, subtitles, speechTotal, total, endCard: { t0: speechTotal, t1: total }, planHash: planHash(plan), contractVersion: CONTRACT_VERSION }, errors: [] };
   } catch (e) { return { resolved: null, errors: [issue('SENTENCE_TIMING', '$', e.message)] }; }
 }

@@ -34,7 +34,7 @@ function createRenderer({ browserExecutable, fontFile, ffmpeg = 'ffmpeg', ffprob
         return fontLoaded;
       } });
     signal.throwIfAborted();
-    const checks = await inspect({ filePath, fontLoaded, runCommand: execute, ffmpeg, ffprobe, signal });
+    const checks = await inspect({ filePath, fontLoaded, runCommand: execute, ffmpeg, ffprobe, signal, speechEndSec: resolved.speechTotal });
     return { filePath, checks };
   };
 }

@@ -218,7 +218,7 @@ it('正常新單題在source及每次paid嘗試持久進度，render前凍結完
   const { writeGenerationCheckpoint } = require('../src/services/recutTrialResume.service');
   const progress = [], fakes = createRecutPipeline({ renderer, loadSource: async () => f.source,
     decide: async ({ input }) => ({ output: input.plan ? { issues: [] } : f.cards }),
-    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
+    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ topic: f.topic, sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
     selectionStep: { id: 'selection', stage: 'selection', run: async () => ({ selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript }) } });
   await assert.rejects(runSingleTopicTrial({ pipeline: fakes, input: f.input, model: f.config.model, allowModel: true,
     render: true, targetUri: uri, onProgress: async (value) => { progress.push(value); },

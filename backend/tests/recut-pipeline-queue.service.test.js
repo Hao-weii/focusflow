@@ -30,7 +30,7 @@ describe('recut 完整假模型管線與正式queue', () => {
     const r = await run(); assert.equal(r.task.status, 'succeeded'); assert.equal(snapshot(r.script).state, 'script_review');
     assert.equal(r.task.callsUsed, 3); const modelAttempts = r.attempts.filter((a) => a.consumesCall);
     assert.equal(modelAttempts.length, 3); assert.ok(modelAttempts.every((a) => a.usageMetadata.totalTokenCount === 7));
-    assert.ok(r.attempts.some((a) => a.stage === 'wholeCheck'));
+    assert.equal(modelAttempts.find((a) => a.stage === 'wholeCheck').input.topic, r.script.topic);
   });
   it('錯誤配圖使用同一任務額度重試並保留失敗嘗試', async () => {
     const r = await run({ invalidFirst: true }); assert.equal(r.task.status, 'succeeded'); assert.equal(r.task.callsUsed, 4);

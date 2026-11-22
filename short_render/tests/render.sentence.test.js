@@ -215,3 +215,33 @@ test('從 WAV 檔頭讀聲道數，讀不到時回 null', () => {
   assert.equal(wavChannels(path.join(dir, 'missing.wav')), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('品牌片尾接在完整原話後，預覽與成片共用時間軸', () => {
+  const f = fixture();
+  const { buildRecutPlan } = require('../src/plan');
+  const built = buildRecutPlan({ ...f.args, endCard: { line1: 'FocusFlow', line2: '', seconds: 1.5 } });
+  assert.equal(built.errors.length, 0);
+  assert.equal(built.resolved.total, f.resolved.speechTotal + 1.5);
+  assert.deepEqual(built.resolved.clips, f.resolved.clips);
+  assert.equal(built.resolved.endCard.t0, f.resolved.speechTotal);
+  assert.match(buildHtml(built.plan, built.resolved), /scale:0.94/);
+});
+
+test('65 秒原話完整保留，片尾另加 1.5 秒；超長原話仍拒絕', () => {
+  for (const duration of [65, 65.01]) {
+    const f = fixture();
+    const time = (value) => 100 + (value - 100) * duration / 30;
+    for (const s of f.args.source.sentences) {
+      s.startSec = time(s.startSec); s.endSec = time(s.endSec);
+      for (const word of s.words) { word.startSec = time(word.startSec); word.endSec = time(word.endSec); }
+    }
+    const clip = f.args.selectionResult.clips[0];
+    clip.startSec = 100; clip.endSec = 100 + duration;
+    const built = require('../src/plan').buildRecutPlan({ ...f.args, endCard: { line1: 'FocusFlow', seconds: 1.5 } });
+    if (duration === 65) {
+      assert.deepEqual(built.errors, []);
+      assert.equal(built.resolved.speechTotal, 65);
+      assert.equal(built.resolved.total, 66.5);
+    } else assert.ok(built.errors.length);
+  }
+});

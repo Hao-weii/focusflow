@@ -40,7 +40,7 @@ async function generateWithRenderFailure({ f, runtime, output }) {
   const calls = [];
   const pipeline = createRecutPipeline({ renderer, loadSource: async () => f.source,
     decide: async ({ input }) => { calls.push(input.plan ? 'wholeCheck' : 'cards'); return { output: input.plan ? { issues: [] } : f.cards }; },
-    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
+    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ topic: f.topic, sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
     selectionStep: { id: 'selection', stage: 'selection', run: async () => ({ selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript }) } });
   let error;
   try {
@@ -179,7 +179,7 @@ it('a failing checkpoint hook keeps stage and spent attempts for the run report'
   const f = resumeFixture(); const calls = [];
   const pipeline = createRecutPipeline({ renderer, loadSource: async () => f.source,
     decide: async ({ input }) => { calls.push(input.plan ? 'wholeCheck' : 'cards'); return { output: input.plan ? { issues: [] } : f.cards }; },
-    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
+    sourceSteps: [{ id: 'source', stage: 'sourceCheck', run: async () => ({ topic: f.topic, sourceId: String(f.source._id), sourceCheckpoint: f.source }) }],
     selectionStep: { id: 'selection', stage: 'selection', run: async () => ({ selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript }) } });
   await assert.rejects(runSingleTopicTrial({ pipeline, input: f.input, model: { provider: 'gemini', model: 'gemini-3.8-flash' }, allowModel: true, render: true, targetUri: localUri,
     onGenerationVerified: async () => { throw Object.assign(new Error('ledger down'), { code: 'RECUT_LOCAL_DB_FAILED' }); }, renderLocal: async () => { throw new Error('must not render'); } }),

@@ -374,7 +374,7 @@ function buildHtml(plan, resolved, { css = null, audioSrc = 'narration.wav', mod
 
   const end = resolved.endCard;
   b.raw(`tl.fromTo("#endcard", {opacity:0}, {opacity:1, duration:0.4}, ${num(end.t0)});`);
-  b.raw(`tl.fromTo("#end1", {opacity:0, y:20}, {opacity:1, y:0, duration:0.5, ease:"power3.out"}, ${num(end.t0 + 0.2)});`);
+  b.raw(`tl.fromTo("#end1", {opacity:0, y:20, scale:0.94}, {opacity:1, y:0, scale:1, duration:0.5, ease:"power3.out"}, ${num(end.t0 + 0.2)});`);
   b.raw(`tl.fromTo("#end2", {opacity:0, y:12}, {opacity:1, y:0, duration:0.5, ease:"power3.out"}, ${num(end.t0 + 0.5)});`);
   b.raw('tl.fromTo("#hdr", {opacity:0, y:-16}, {opacity:1, y:0, duration:0.5, ease:"power3.out"}, 0.05);');
 

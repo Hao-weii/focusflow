@@ -23,7 +23,7 @@ const NUMBER = '(\\d+(?:\\.\\d*)?(?:[eE][-+]?\\d+)?)';
 function maxDuration(stderr, label) {
   return Math.max(0, ...Array.from(stderr.matchAll(new RegExp(`${label}:\\s*${NUMBER}`, 'g')), (m) => Number(m[1])));
 }
-async function inspectResult({ filePath, fontLoaded, runCommand, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', signal }) {
+async function inspectResult({ filePath, fontLoaded, runCommand, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', signal, speechEndSec }) {
   const probe = await runCommand(ffprobe, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath], { signal });
   const media = JSON.parse(probe.stdout);
   const videos = media.streams.filter((s) => s.codec_type === 'video'), audios = media.streams.filter((s) => s.codec_type === 'audio');
@@ -37,9 +37,18 @@ async function inspectResult({ filePath, fontLoaded, runCommand, ffmpeg = 'ffmpe
   const loudness = JSON.parse(loudnessBlocks.at(-1));
   const durationSec = Number(media.format?.duration);
   let silenceMaxSec = maxDuration(analysis.stderr, 'silence_duration');
+  const speechEnd = speechEndSec === undefined ? durationSec : speechEndSec;
+  if (!Number.isFinite(speechEnd) || speechEnd <= 0 || speechEnd > durationSec + LIMITS.durationToleranceSec) {
+    throw Object.assign(new Error('Invalid approved speech boundary.'), { code: 'RECUT_RENDER_CHECK_FAILED' });
+  }
+  if (speechEndSec !== undefined) {
+    silenceMaxSec = Math.max(0, ...Array.from(analysis.stderr.matchAll(
+      new RegExp(`silence_end:\\s*${NUMBER}\\s*\\|\\s*silence_duration:\\s*${NUMBER}`, 'g')),
+      (match) => Math.max(0, Math.min(Number(match[1]), speechEnd) - (Number(match[1]) - Number(match[2])))));
+  }
   // Some FFmpeg builds omit a final silence_end when input ends in silence.
   const events = Array.from(analysis.stderr.matchAll(new RegExp(`silence_(start|end):\\s*${NUMBER}`, 'g')));
-  if (events.at(-1)?.[1] === 'start') silenceMaxSec = Math.max(silenceMaxSec, durationSec - Number(events.at(-1)[2]));
+  if (events.at(-1)?.[1] === 'start') silenceMaxSec = Math.max(silenceMaxSec, Math.max(0, speechEnd - Number(events.at(-1)[2])));
   return { videoTracks: videos.length, audioTracks: audios.length, width: video.width, height: video.height,
     fps: rate[0] / rate[1], durationSec, blackMaxSec: maxDuration(analysis.stderr, 'black_duration'), silenceMaxSec,
     integratedLufs: Number(loudness.input_i), truePeakDbtp: Number(loudness.input_tp), fontLoaded: fontLoaded === true };

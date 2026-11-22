@@ -216,7 +216,7 @@ function createRecutCardsStep({ decide, renderer, loadSource = loadSourceDefault
             if (!codeCardHandler) throw fail('程式碼圖卡必須經過畫面辨識。');
             prepared.scenes[i] = await codeCardHandler({ ...context, source, scene: prepared.scenes[i] });
           }
-          const built = renderer.buildRecutPlan({ source, selectionResult: data.selectionResult, ...prepared, endCard: { seconds: 0 },
+          const built = renderer.buildRecutPlan({ source, selectionResult: data.selectionResult, ...prepared, endCard: { line1: 'FocusFlow', line2: '', seconds: 1.5 },
             modelId, audio: source.audio, theme: base?.theme || 'N2' });
           if (built.errors?.length) return { valid: false, errors: built.errors };
           const candidate = restrictPresentation({ plan: built.plan, theme: base?.theme || 'N2' }, data.presentationScope);
