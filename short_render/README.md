@@ -4,7 +4,7 @@
 
 後端以 `require('./src/plan')` 使用 `buildRecutPlan`、`validatePlan`、`resolvePlan`、`getComponentCatalog`、`getCardsResponseSchema`、`getAllowedIcons`、`getAssetCatalog`、`getRendererMetadata`。新版仍用 `schemaVersion: 'recut-v1'`，另帶 `contractVersion: 'sentence-v1'`，與下方歷史文字錨點原型分開辨識。`tests/sentence.fixture.js` 是無真人素材的完整合成樣本。
 
-- `buildRecutPlan({source,selectionResult,scenes,subtitles,title,endCard,modelId,audio,theme})` 回 `{plan,resolved,errors}`；來源與選段使用 RC2／RC3 的凍結句子及絕對逐字秒數。`audio` 可用 RC2 的 `integratedLufs/truePeakDbtp/fixedGainDb`；預設 N2、結尾卡額外時長 0，避免擅改已鎖定的 65 秒選段。
+- `buildRecutPlan({source,selectionResult,scenes,subtitles,title,endCard,modelId,audio,theme})` 回 `{plan,resolved,errors}`；來源與選段使用 RC2／RC3 的凍結句子及絕對逐字秒數。`audio` 可用 RC2 的 `integratedLufs/truePeakDbtp/fixedGainDb`；預設 N2、底層結尾卡額外時長 0。正式後端建立新圖卡施工單時指定 1.5 秒 FocusFlow 動畫；原話維持 30～65 秒，片尾另計，完整原音不截短。既有施工單沿用自己的片尾設定。
 - `validatePlan(plan,{sentences,evidence,resolved?})` 回 `{valid,errors,warnings}`；`evidence` 可為凍結 chunk 陣列或 RC2 source。`resolvePlan(plan,{sentences})` 回 `{resolved,errors}`。新版不再呼叫第二次 ASR、模糊比對或靜音吸附，剪點須與 RC3 逐字邊界相同。
 - 配圖輸出 `scenes:[{id,from:'s1',to:'s3',component,params,cues:[{key:'text',sentenceId:'s1',text?:'原話片語'}]}]`；後端 `foldTransportCues` 先折回施工單的 `cues:{text:{sentenceId,text?}}` 物件，再交給本模組，程式填回 `clips/basedOn`。cues 改用清單是因為每個 cue 名稱各一個錨點物件的 schema 約 20 KB、330 個型別節點，Gemini 回 400 INVALID_ARGUMENT（2026-11-05 OpenCV 試產實測）；清單版約 4.5 KB、88 個節點。重複的 key 或未定義欄位會當成修正錯誤回給模型，不靜默略過；施工單、驗證器與渲染仍只接受物件形式。
 - `getComponentCatalog()` 每個元件另列 `fields`、`required`、`nestedFields`（巢狀項目路徑如 `rows[].tokens[]`）與依範例參數算出的 `exampleCues`，全部由 `PARAM_SCHEMAS` 推導；後端只把這些欄位清單與範例交給模型，不送完整 `paramsSchema`。回應 schema 的 `params` 原本是各元件欄位的聯集：模型只靠 schema 分不出欄位歸屬（2026-11-05 試產連續 `FIELD_UNKNOWN`，例如把 relation 的 `words` 放進 stat），而且 `not-merge.left/right` 會覆蓋 `compare.left/right` 的巢狀定義。現在 `getCardsResponseSchema` 的 `params` 以元件名為鍵（`params:{stat:{value}}`），每個鍵就是該元件去掉 description 的 `PARAM_SCHEMAS`；後端 `foldTransportParams` 取出與 `component` 同名的那一個鍵還原成扁平形式，多鍵、鍵名不符或 `__proto__`／`constructor`／`prototype` 一律拒絕，舊的扁平 params 原樣通過。`cues` 清單的 `key` 改成一般字串：合法 cue 名稱隨 params 而定（`lit0..`、`d0..`、`r0t0..`），靜態 enum 表達不了，由 `validateSentenceStructure` 依該卡 params 檢查，`CUE_UNKNOWN` 會列出該卡可用的名稱。新 schema 約 4.9 KB、124 個型別節點（舊聯集版 4.5 KB、88 節點已實測可用；20 KB、330 節點被拒）；新版尚未以真實 Gemini 呼叫確認會被接受。`checkParamFields` 是唯一的參數欄位檢查：未知欄位仍回 `FIELD_UNKNOWN` 並使整份施工單無效、不刪除，訊息附上該元件在該層允許與必填的欄位，例如 `component "quote-reveal" params allows only: text, label, icon; required: text`。場景長度與錨點錯誤訊息同樣附上實際秒數、各選句播放秒數或該句原文，判斷規則不變。字幕為 `subtitles:[{from:{sentenceId:'s1',text?},runs:[{t,hl?}],level?}]`；程式填 clip。施工單的 clip 另外保留程式填入的 `textAnchors` 作回溯。
@@ -186,7 +186,7 @@ node bin/short-render.js render   plan.json --evidence evidence.json --source �
 | V1 | `chunkIds`／`basedOn` 必須在凍結證據內；證據的 `videoId` 必須等於 `source.videoId` | 錯誤 |
 | V2 | 每個錨點必須出現在它引用的 chunk 原文；對齊後的選段必須落在引用 chunk 的時間範圍 ±2 秒 | 錯誤 |
 | V3 | **畫面上每個數字**必須出現在引用證據，或由 `derived` 重算得出（含萬／億等十進位換算） | 錯誤 |
-| V5 | 總長 30–65 秒、每場景 ≥ 1.5 秒、cue 在場景內、選段 ≥ 0.8 秒 | 錯誤 |
+| V5 | sentence-v1 原話 30–65 秒（片尾另計）、每場景 ≥ 1.5 秒、cue 在場景內、選段 ≥ 0.8 秒 | 錯誤 |
 | V6 | 剪出的音訊重新轉錄後與預期文字相似度 ≥ 0.75（`render` 內執行） | 錯誤 |
 | V7 | 引用文字含「你們看這邊」等指涉畫面句 | 警告 |
 

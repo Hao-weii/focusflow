@@ -16,7 +16,10 @@ function pipeline(outputs, c = context(), extra = {}) {
 async function run(r) { Object.assign(r.c.data, await r.p.cards.run(r.c)); Object.assign(r.c.data, await r.p.wholeCheck.run(r.c)); return r.c.data; }
 describe('recut RC4 生成與整段檢查', () => {
   it('正常配圖後驗證才回版本，固定增益與版本來自程式', async () => {
-    const r = pipeline([fixture().cards, { issues: [] }]); const data = await run(r);
+    const renderer = fakeRenderer(); const build = renderer.buildRecutPlan; let endCard;
+    renderer.buildRecutPlan = (args) => { endCard = args.endCard; return build(args); };
+    const r = pipeline([fixture().cards, { issues: [] }], context(), { renderer }); const data = await run(r);
+    assert.deepEqual(endCard, { line1: 'FocusFlow', line2: '', seconds: 1.5 });
     assert.equal(data.version.plan.audio.gainDb, 2); assert.equal(data.version.shortRenderVersion, 'fixture-renderer');
     assert.equal(r.c.task.callsUsed, 3); assert.ok(r.c.attempts.every((a) => a.usageMetadata.totalTokenCount === 9));
     const paths = r.c.attempts.at(-1).input.responseSchema.properties.issues.items.properties.presentationPaths.items.enum;
@@ -51,6 +54,24 @@ describe('recut RC4 生成與整段檢查', () => {
     await assert.rejects(run(r), { code: 'RECUT_VALIDATION_FAILED' }); assert.equal(c.data.version, undefined);
     assert.equal(c.task.callsUsed, 5); assert.equal(c.attempts.filter((a) => a.input.issues === undefined && a.input.fullScript).length >= 2, true);
   });
+  it('換題時複檢依該題重選，仍偏題就不產生新版本', async () => {
+    const topic = '為什麼海水有潮汐？';
+    const c = context({ topic });
+    c.task.callLimit = 8;
+    const drift = issue('incomplete_answer');
+    let repairs = 0;
+    const r = pipeline([fixture().cards, { issues: [drift] }, fixture().cards, { issues: [drift] }], c, {
+      selectionStep: { id: 'selection', stage: 'selection', run: async ({ data }) => {
+        assert.equal(data.repairIssues[0].type, 'incomplete_answer');
+        repairs++;
+        return {};
+      } },
+    });
+    await assert.rejects(run(r), { code: 'RECUT_VALIDATION_FAILED' });
+    assert.equal(repairs, 1);
+    assert.deepEqual(c.attempts.filter((a) => a.input.plan).map((a) => a.input.topic), [topic, topic]);
+    assert.equal(c.data.version, undefined);
+  });
   it('只剩一次不能只修可信度而跳過複檢', async () => {
     const c = context(); c.task.callsUsed = 2;
     const r = pipeline([fixture().cards, { issues: [issue('unsupported_number')] }], c);
@@ -82,6 +103,16 @@ describe('recut RC4 生成與整段檢查', () => {
     assert.ok(c.data.version); assert.deepEqual(c.data.version.plan, planBefore);
     assert.deepEqual(c.data.suggestions.map((s) => s.suggestionType), ['subtitle_drift']);
   });
+  it('非必要潤飾若找不到完整答案，保留已通過主題複檢的版本與建議', async () => {
+    const c = context(); c.task.callLimit = 8;
+    const r = pipeline([fixture().cards, { issues: [issue('disconnected_passage')] }], c, {
+      selectionStep: { run: async () => ({ selection: { answerable: false }, fullScript: '', version: { plan: null } }) },
+    });
+    const data = await run(r);
+    assert.deepEqual(data.version.selection, c.selection);
+    assert.equal(data.version.fullScript, c.selectionResult.fullScript);
+    assert.deepEqual(data.suggestions.map((s) => s.suggestionType), ['disconnected_passage']);
+  });
   it('品質修正期間被取消時照常中止，不產生版本', async () => {
     const c = context(); let calls = 0;
     const outputs = [fixture().cards, { issues: [issue('subtitle_drift')] }];
@@ -96,7 +127,14 @@ describe('recut RC4 生成與整段檢查', () => {
   it('locked selection的退回第一步問題只轉建議', async () => {
     const c = context({ selectionLocked: true }); let selections = 0;
     const r = pipeline([fixture().cards, { issues: [issue('disconnected_passage')] }], c, { selectionStep: { run: async () => { selections++; } } });
-    const data = await run(r); assert.equal(selections, 0); assert.deepEqual(data.version.selection, c.selection); assert.equal(data.suggestions[0].proposal.kind, 'selection');
+    const data = await run(r); assert.equal(selections, 0); assert.deepEqual(data.version.selection, c.selection); assert.ok(data.suggestions.every((suggestion) => suggestion.proposal.kind === 'selection'));
+    assert.deepEqual(data.suggestions.map((s) => s.suggestionType), ['disconnected_passage']);
+  });
+  it('教師鎖定的偏題選段不能只列建議就產生版本', async () => {
+    const c = context({ selectionLocked: true });
+    const r = pipeline([fixture().cards, { issues: [issue('incomplete_answer')] }], c);
+    await assert.rejects(run(r), { code: 'RECUT_VALIDATION_FAILED' });
+    assert.equal(c.data.version, undefined);
   });
   it('呈現建議只套指定欄位，其餘保留原版', () => {
     const before = { plan: { scenes: [{ params: { text: '原文' } }, { params: { text: '不變' } }], source: { videoId: 'x' } }, theme: 'N2' };

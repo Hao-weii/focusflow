@@ -88,8 +88,8 @@ function createRecutQueue({ getSetting = defaultGetSetting, captureSettings = ()
       if (!steps || task.stepIds.length !== steps.length || task.stepIds.some((id, i) => id !== steps[i].id)) {
         throw new AppError('The registered recut pipeline does not match this task.', 503, 'RECUT_STEPS_NOT_CONFIGURED');
       }
-      await transitionRecut({ scriptId: task.scriptId, event: 'start_task', taskId: task._id });
-      const context = { task, data: { ...(task.input || {}) } };
+      const script = await transitionRecut({ scriptId: task.scriptId, event: 'start_task', taskId: task._id });
+      const context = { task, topic: script.topic, data: { ...(task.input || {}) } };
       // 模型判定「這段沒講到」時換下一個候選命中群，從來源步驟重跑，最多再試兩次（recut 決策第 98 項）。
       // 換段途中出錯（下一支原片有問題、額度用完）就回到前一次「無法回答」的結果，不把它變成失敗。
       let sourceRetries = 0; let fallback = null;

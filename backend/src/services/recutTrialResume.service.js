@@ -149,7 +149,7 @@ async function executeWithReviewedRoot(reviewed, { loadArtifacts, runtimeFactory
       onGenerationVerified: undefined,
       checkCancelled: checkBindings, resumeSeed: { providerCalls: prepared.identity.providerCalls, reservedUsd: prepared.identity.reservedUsd,
         workflowCallsUsed: prepared.identity.workflowCallsUsed, attempts: prepared.report.attempts, selectionResult: prepared.selectionResult,
-        ticket: { ...ticket, ticketHash }, data: { sourceId: String(prepared.checkpoint.source._id), selection: prepared.selectionResult.selection,
+        ticket: { ...ticket, ticketHash }, data: { topic: prepared.frozenQuestion, sourceId: String(prepared.checkpoint.source._id), selection: prepared.selectionResult.selection,
           selectionResult: prepared.selectionResult, fullScript: prepared.selectionResult.fullScript, modelId: prepared.config.model.model,
           selectionLocked: false } } });
     const result = completedResult;

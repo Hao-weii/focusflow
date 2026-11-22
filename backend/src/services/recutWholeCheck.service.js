@@ -41,6 +41,8 @@ function createRecutWholeCheckStep({ decide, renderer, cards, selection, loadSou
     const { data, task } = context;
     const source = await loadSource(data.sourceId);
     if (!source || String(source.scriptId) !== String(task.scriptId)) throw fail('整段檢查來源無效。', 'RECUT_SOURCE_INVALID');
+    const topic = context.topic ?? data.topic;
+    if (typeof topic !== 'string' || !topic.trim()) throw fail('整段檢查缺少短片題目。', 'RECUT_SOURCE_INVALID');
     // Rebuild the allowed paths after each repair: scene and subtitle counts can change.
     const checkPlan = () => {
       const paths = [
@@ -50,12 +52,15 @@ function createRecutWholeCheckStep({ decide, renderer, cards, selection, loadSou
       const schema = structuredClone(responseSchema);
       if (paths.length) schema.properties.issues.items.properties.presentationPaths.items.enum = paths;
       return retryDecision(context, { stage: 'wholeCheck', decide, instructions: INSTRUCTIONS, responseSchema: schema,
-        input: { selection: data.selection, fullScript: data.fullScript, plan: data.plan, sentences: source.sentences },
+        input: { topic, selection: data.selection, fullScript: data.fullScript, plan: data.plan, sentences: source.sentences },
         validate: (output) => validateIssues(output, source, data.plan) });
     };
     let result = await checkPlan();
     let issues = result.issues;
     const suggestions = [];
+    if (data.selectionLocked && issues.some((issue) => issue.type === 'incomplete_answer')) {
+      throw fail('AI 檢查發現講稿偏題或未說完整，請修改選段後重新檢查。');
+    }
     // Locked teacher selection is never sent to the selection model. Its issues
     // become proposals, including issues found during an adopted presentation edit.
     if (data.selectionLocked) {
@@ -81,6 +86,9 @@ function createRecutWholeCheckStep({ decide, renderer, cards, selection, loadSou
       if (data.selection?.answerable === false) return { version: data.version, suggestions: [] };
       result = await checkPlan();
       issues = result.issues;
+      if (data.selectionLocked && issues.some((issue) => issue.type === 'incomplete_answer')) {
+        throw fail('AI 檢查發現講稿偏題或未說完整，請修改選段後重新檢查。');
+      }
       if (data.selectionLocked) {
         suggestions.push(...issues.filter((i) => i.target === 'selection').map((i) => asSuggestion(i, source, data.selection)));
         issues = issues.filter((i) => i.target !== 'selection');
@@ -101,6 +109,7 @@ function createRecutWholeCheckStep({ decide, renderer, cards, selection, loadSou
         const before = { ...data };
         try {
           await repair(quality);
+          if (!data.selection.answerable) throw fail('建議的選段無法獨立回答題目。');
           result = await checkPlan();
           if (result.issues.some((i) => i.severity === 'credibility')) throw fail('修正後仍有可信度錯誤。');
           suggestions.push(...result.issues.map((i) => asSuggestion(i, source, data.selection)));

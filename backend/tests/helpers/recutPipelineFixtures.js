@@ -23,7 +23,7 @@ function fakeRenderer() {
 function context(input = {}) {
   const f = fixture(); const attempts = [];
   const task = { _id: 'task', scriptId: 'script', callLimit: 5, callsUsed: 1, settingsSnapshot: { model: { provider: 'gemini', model: 'fake' } } };
-  return { ...f, task, attempts, data: { sourceId: 'source', selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript, modelId: 'fake', ...input },
+  return { ...f, task, attempts, data: { topic: 'OpenCV 有什麼用途？', sourceId: 'source', selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript, modelId: 'fake', ...input },
     checkCancelled: async () => {}, runAttempt: async (options) => {
       if (options.consumesCall && task.callsUsed++ >= task.callLimit) throw Object.assign(new Error('budget'), { code: 'RECUT_CALL_LIMIT_EXCEEDED' });
       const result = await options.execute(); attempts.push({ ...result, consumesCall: options.consumesCall, input: options.input });

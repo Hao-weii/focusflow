@@ -24,7 +24,7 @@ describe('recut 本機單題工具', () => {
   it('fake完整流程按source/selection/cards/check順序到script_review', async () => {
     const f = fixture(), order = []; let calls = 0;
     const pipeline = createRecutPipeline({ renderer: fakeRenderer(), decide: async () => ({ output: ++calls === 1 ? f.cards : { issues: [] }, usageMetadata: { totalTokenCount: 1 } }),
-      sourceSteps: [{ id: 'fake-source', stage: 'sourceCheck', run: async () => { order.push('source'); return { sourceId: 'source' }; } }],
+      sourceSteps: [{ id: 'fake-source', stage: 'sourceCheck', run: async () => { order.push('source'); return { topic: '測試用課程題目', sourceId: 'source' }; } }],
       selectionStep: { id: 'fake-selection', stage: 'selection', run: async () => { order.push('selection'); return { selection: f.selection, selectionResult: f.selectionResult, fullScript: f.selectionResult.fullScript }; } },
       loadSource: async () => f.source });
     const result = await runSingleTopicTrial({ pipeline, input: { scriptId: 'script' }, model: { provider: 'gemini', model: 'fake' }, allowModel: true });

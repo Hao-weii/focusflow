@@ -58,6 +58,6 @@ function resumeFixture({ sourcePath = '/synthetic/source.mp4', sourceBytes = 'sy
       insertOne: async (row) => { (rows[name] ||= []).push(row); },
     }) }; }
   }
-  return { ...f, input, config, artifacts, reviewed, state, driverLoader: () => ({ MongoClient, ObjectId }) };
+  return { ...f, topic: script.topic, input, config, artifacts, reviewed, state, driverLoader: () => ({ MongoClient, ObjectId }) };
 }
 module.exports = { resumeFixture, uri, sha };

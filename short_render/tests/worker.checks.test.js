@@ -45,3 +45,15 @@ test('FFmpeg缺響度數據就停止，不使用預設通過數字', async () =>
   await assert.rejects(inspectResult({ filePath: 'fake.mp4', fontLoaded: true, runCommand: async (binary) => binary === 'ffprobe'
     ? { stdout: JSON.stringify({ streams: [], format: {} }) } : { stderr: '' } }), { code: 'RECUT_RENDER_CHECK_FAILED' });
 });
+
+test('片尾靜音只扣除講述結束後的部分，句內長停頓仍拒絕', async () => {
+  for (const [start, end, expectedSilence] of [[29.7, 31.5, 0.3], [12, 15, 3]]) {
+    const checks = await inspectResult({ filePath: 'fake.mp4', fontLoaded: true, speechEndSec: 30,
+      runCommand: async (binary) => binary === 'ffprobe'
+        ? { stdout: JSON.stringify({ streams: [], format: { duration: '31.5' } }) }
+        : { stderr: 'silence_start: ' + start + '\nsilence_end: ' + end + ' | silence_duration: ' + (end - start)
+          + '\n{"input_i":"-16","input_tp":"-2"}' },
+    });
+    assert.ok(Math.abs(checks.silenceMaxSec - expectedSilence) < 1e-9);
+  }
+});
