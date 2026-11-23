@@ -86,3 +86,41 @@ test('real browser: an overflowing quote is zoomed to fit and a wrapped stat is 
     assert.ok(fit.every((c) => c.overflow === null));
   } finally { await browser.close(); }
 });
+
+test('real browser: long multilingual cards automatically reflow without changing approved text or cue targets', { skip: !process.env.SHORT_RENDER_TEST_BROWSER }, async (t) => {
+  const texts = [
+    '模型內部的運作無法直接觀察需要檢查輸入輸出的關係',
+    'WWWW WWWW WWWW WWWW WWWW',
+    'W'.repeat(24),
+  ];
+  const { plan, args, errors } = build((a) => {
+    a.scenes = texts.map((text, i) => ({ id: `card${i + 1}`, from: `s${i + 1}`, to: `s${i + 1}`,
+      component: 'quote-reveal', params: { label: '課程重點', text }, cues: {} })).concat(a.scenes.slice(3));
+  });
+  assert.deepEqual(errors, []);
+  const { resolved } = resolvePlan(plan, { sentences: args.source.sentences });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recut-reflow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'fonts')); fs.mkdirSync(path.join(dir, 'vendor'));
+  fs.copyFileSync(require('../src/util').fontPath(), path.join(dir, 'fonts', 'NotoSansTC-VF.ttf'));
+  fs.copyFileSync(require.resolve('gsap/dist/gsap.min.js'), path.join(dir, 'vendor', 'gsap.min.js'));
+  fs.writeFileSync(path.join(dir, 'index.html'), buildHtml(plan, resolved, { mode: 'render' }));
+  const puppeteer = require(require.resolve('puppeteer-core', { paths: [path.dirname(require.resolve('hyperframes/package.json'))] }));
+  const browser = await puppeteer.launch({ executablePath: process.env.SHORT_RENDER_TEST_BROWSER, headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.goto(require('node:url').pathToFileURL(path.join(dir, 'index.html')).href, { waitUntil: 'load' });
+    const result = await page.evaluate(async () => {
+      await window.__recutReady;
+      const targets = Array.from(document.querySelectorAll('.scene [id]')).map(el => el.id);
+      window.__recutSeek(3); window.__recutSeek(0);
+      return { fit: window.__recutTextFit, texts: Array.from(document.querySelectorAll('.bubble span')).map(el => el.textContent),
+        reflowed: document.querySelectorAll('.scene.fit-reflow').length,
+        targetsPreserved: targets.every(id => document.getElementById(id)) };
+    });
+    assert.deepEqual(result.texts.slice(0, 3), texts);
+    assert.equal(result.reflowed, 3);
+    assert.equal(result.targetsPreserved, true);
+    assert.ok(result.fit.every(card => card.overflow === null), JSON.stringify(result.fit));
+  } finally { await browser.close(); }
+});
