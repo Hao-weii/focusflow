@@ -162,7 +162,7 @@ describe('時長、退回與錯誤文案', () => {
   });
 
   it('製作失敗依代碼說明原因，固定類失敗不提供重新製作', () => {
-    assert.match(renderFailureText({ errorCode: 'RECUT_TEXT_OVERFLOW' }), /圖卡文字太長/);
+    assert.match(renderFailureText({ errorCode: 'RECUT_TEXT_OVERFLOW' }), /系統自動調整圖卡版面/);
     assert.match(renderFailureText(null), /重新製作/);
     assert.equal(isFixedRenderFailure('RECUT_TEXT_OVERFLOW'), true);
     assert.equal(isFixedRenderFailure('RECUT_COMPLETION_FAILED'), false);

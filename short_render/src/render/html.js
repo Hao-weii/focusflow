@@ -447,14 +447,26 @@ function recutFitCards() {
       t: box.top + px(cs.paddingTop) + px(cs.borderTopWidth), b: box.bottom - px(cs.paddingBottom) - px(cs.borderBottomWidth) };
     var kids = Array.prototype.filter.call(scene.children, function(el) { return !el.classList.contains('stamp'); });
     var zoom = 1, overflow = null;
-    for (var pass = 0; pass < 8; pass++) {
+    // Two bounded layout attempts: preserve the designed composition first,
+    // then reflow the same DOM/text when scaling alone cannot fit it. Keeping
+    // IDs and nodes retains the approved content and GSAP cue bindings.
+    for (var pass = 0; pass < 16; pass++) {
+      if (pass === 8) {
+        scene.classList.add('fit-reflow');
+        zoom = 1;
+        kids.forEach(function(el) { el.style.zoom = '1'; });
+      }
       var boxes = []; kids.forEach(function(el) { boxes = boxes.concat(recutTextBoxes(el)); });
       if (!boxes.length) { overflow = null; break; }
       var u = { l: Math.min.apply(null, boxes.map(function(r) { return r.left; })), r: Math.max.apply(null, boxes.map(function(r) { return r.right; })),
         t: Math.min.apply(null, boxes.map(function(r) { return r.top; })), b: Math.max.apply(null, boxes.map(function(r) { return r.bottom; })) };
       if (u.l >= inner.l - 1 && u.r <= inner.r + 1 && u.t >= inner.t - 1 && u.b <= inner.b + 1) { overflow = null; break; }
       overflow = { left: Math.round(inner.l - u.l), right: Math.round(u.r - inner.r), top: Math.round(inner.t - u.t), bottom: Math.round(u.b - inner.b) };
-      if (zoom <= MIN_FIT_ZOOM) break;
+      if (zoom <= MIN_FIT_ZOOM) {
+        if (pass < 8) { pass = 7; continue; }
+        break;
+      }
+      if (pass === 15) break; // Keep the final report tied to a measured layout.
       var factor = Math.min((inner.r - inner.l) / (u.r - u.l), (inner.b - inner.t) / (u.b - u.t), 0.97);
       zoom = Math.max(MIN_FIT_ZOOM, Math.round(zoom * factor * 1000) / 1000);
       kids.forEach(function(el) { el.style.zoom = String(zoom); });

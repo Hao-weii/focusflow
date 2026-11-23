@@ -162,3 +162,14 @@ html.preview-document { width:100%; min-height:0; }
 .preview-caption { font-size:16px; padding:0 16px; color:var(--muted); }
 .preview-provenance { font-size:16px; }
 .preview-controls :focus-visible { outline:3px solid var(--orange); outline-offset:3px; }
+
+/* Automatic second layout attempt; no text truncation or narration edits.
+   Preserve animation targets and keep code whitespace while allowing wrapping. */
+.scene.fit-reflow > :not(.stamp) { max-width:100%; min-width:0; flex-shrink:0; }
+.scene.fit-reflow :is(.lbl,.kick,.note,.note2,.cap2,.mid2,.banner,.bubble span,.tok,.chipw,.slot,.nested-label,.scene-item span,.item span) {
+  white-space:normal; overflow-wrap:anywhere; max-width:100%; min-width:0;
+}
+.scene.fit-reflow :is(.rowx,.bignum,.locs,.merge-parts,.fit-layout,.nested-label) { flex-wrap:wrap; justify-content:center; max-width:100%; min-width:0; }
+.scene.fit-reflow :is(.bubble,.server,.code-editor,.nested-diagram,.nested-layer,.items) { max-width:100%; min-width:0; }
+.scene.fit-reflow .items { grid-template-columns:1fr; }
+.scene.fit-reflow :is(.slot,.fit-object,.fit-container) { height:auto; min-height:74px; }
