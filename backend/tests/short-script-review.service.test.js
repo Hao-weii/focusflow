@@ -113,10 +113,18 @@ function stubGeneration({ metaphorLabel = '光點網路' } = {}) {
   return calls;
 }
 
+async function waitUntil(check) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+  throw new Error('Condition was not reached.');
+}
+
 async function createScript() {
   addQuestion({ question: 'OpenCV 是什麼?', askCount: 8 });
   addChunkSeries();
-  return shortScriptService.createScriptWithFrozenEvidence({
+  return shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
     user: TEACHER,
     courseId: ids.teacherCourse,
   });
@@ -148,11 +156,126 @@ describe('shortScript.service 審核迴圈', () => {
     assert.equal(updated.versions[0].payload.shots.length, 8);
   });
 
-  it('數位分身每支短片產生到版本上限後不再呼叫 Gemini', async () => {
+  it('背景產生：先標成 running 立刻回來，完成後轉 generated 並清掉進度', async () => {
     const script = await createScript();
     stubGeneration();
-    const saved = env.shortScriptMaxVersions;
-    env.shortScriptMaxVersions = 1;
+    let job;
+
+    const started = await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => { job = fn; } });
+    assert.equal(started.generation.state, 'running');
+    assert.equal(started.versions.length, 0);
+
+    job();
+    await waitUntil(() => storedScript(script).status === 'generated');
+    assert.equal(storedScript(script).generation.state, null);
+    assert.equal(storedScript(script).versions.length, 1);
+  });
+
+  it('背景產生失敗時記下原因，可以再按一次重新產生', async () => {
+    const script = await createScript();
+    global.fetch = async () => ({ ok: false, status: 500, json: async () => ({}) });
+    let job;
+
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => { job = fn; } });
+    job();
+    await waitUntil(() => storedScript(script).generation.state === 'failed');
+    assert.equal(storedScript(script).generation.errorCode, 'SHORT_SCRIPT_GENERATION_FAILED');
+
+    stubGeneration();
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => fn() });
+    await waitUntil(() => storedScript(script).status === 'generated');
+  });
+
+  it('產生中不能再按一次產生，也不能收起', async () => {
+    const script = await createScript();
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: () => {} });
+
+    await assert.rejects(shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: () => {} }), { code: 'SHORT_SCRIPT_STATE_INVALID' });
+    await assert.rejects(shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'dismiss' }), { code: 'SHORT_SCRIPT_STATE_INVALID' });
+  });
+
+  it('同一門課的原片剪輯與數位分身合計最多 5 支同時產生', async () => {
+    const script = await createScript();
+    for (let index = 0; index < 3; index += 1) {
+      store.shortScripts.push({ _id: newObjectId(), courseId: ids.teacherCourse, topic: `r${index}`, topicKey: `r${index}`, productionMode: 'recut', recut: { state: 'generating' }, status: 'evidence_ready', versions: [] });
+    }
+    for (let index = 0; index < 2; index += 1) {
+      store.shortScripts.push({ _id: newObjectId(), courseId: ids.teacherCourse, topic: `a${index}`, topicKey: `a${index}`, productionMode: 'avatar', generation: { state: 'running' }, status: 'evidence_ready', versions: [] });
+    }
+
+    await assert.rejects(
+      shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: () => {} }),
+      { code: 'RECUT_BATCH_LIMIT_EXCEEDED' },
+    );
+  });
+
+  it('取消背景產生後回到原本的步驟，晚到的結果不寫入', async () => {
+    const script = await createScript();
+    stubGeneration();
+    let job;
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => { job = fn; } });
+
+    const cancelled = await shortScriptService.cancelScriptGeneration({ user: TEACHER, scriptId: script._id });
+    assert.equal(cancelled.generation.state, null);
+    job();
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+
+    assert.equal(storedScript(script).status, 'evidence_ready');
+    assert.equal(storedScript(script).versions.length, 0);
+    assert.equal(storedScript(script).generation.state, null);
+  });
+
+  it('取消後馬上重新產生，舊的那次不會蓋掉新的結果', async () => {
+    const script = await createScript();
+    stubGeneration();
+    let oldJob;
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => { oldJob = fn; } });
+    await shortScriptService.cancelScriptGeneration({ user: TEACHER, scriptId: script._id });
+    let newJob;
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: (fn) => { newJob = fn; } });
+
+    oldJob();
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.equal(storedScript(script).versions.length, 0);
+    assert.equal(storedScript(script).generation.state, 'running');
+
+    newJob();
+    await waitUntil(() => storedScript(script).status === 'generated');
+    assert.equal(storedScript(script).versions.length, 1);
+  });
+
+  it('沒有在產生時不能取消', async () => {
+    const script = await createScript();
+
+    await assert.rejects(shortScriptService.cancelScriptGeneration({ user: TEACHER, scriptId: script._id }), { code: 'SHORT_SCRIPT_STATE_INVALID' });
+  });
+
+  it('後端重啟時把中斷的背景產生改成失敗，不自動重跑', async () => {
+    const script = await createScript();
+    await shortScriptService.startScriptGeneration({ user: TEACHER, scriptId: script._id, run: () => {} });
+
+    const recovered = await shortScriptService.recoverInterruptedGenerations();
+
+    assert.equal(recovered, 1);
+    assert.equal(storedScript(script).generation.state, 'failed');
+    assert.equal(storedScript(script).generation.errorCode, 'SHORT_SCRIPT_GENERATION_INTERRUPTED');
+  });
+
+  it('每次呼叫 Gemini 都記進這支短片的用量', async () => {
+    const script = await createScript();
+    stubGeneration();
+
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+
+    const stored = store.shortScripts.find((item) => String(item._id) === String(script._id));
+    assert.equal(stored.geminiCallCount, 1);
+  });
+
+  it('數位分身每支短片的 Gemini 呼叫用完後不再呼叫', async () => {
+    const script = await createScript();
+    stubGeneration();
+    const saved = env.shortScriptMaxCalls;
+    env.shortScriptMaxCalls = 1;
     try {
       await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
       const stored = store.shortScripts.find((item) => String(item._id) === String(script._id));
@@ -161,11 +284,40 @@ describe('shortScript.service 審核迴圈', () => {
       global.fetch = async (...args) => { calls += 1; return inner(...args); };
       await assert.rejects(
         shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id }),
-        (error) => error.code === 'SHORT_SCRIPT_VERSION_LIMIT_EXCEEDED' && error.statusCode === 409,
+        (error) => error.code === 'SHORT_SCRIPT_CALL_LIMIT_EXCEEDED' && error.statusCode === 409,
       );
       assert.equal(calls, 0);
       assert.equal(stored.versions.length, 1);
-    } finally { env.shortScriptMaxVersions = saved; }
+    } finally { env.shortScriptMaxCalls = saved; }
+  });
+
+  it('剩下的額度比重試上限少時，只呼叫到額度用完為止', async () => {
+    const script = await createScript();
+    const saved = env.shortScriptMaxCalls;
+    env.shortScriptMaxCalls = 2;
+    let calls = 0;
+    // 每次都回不合法的 JSON，迫使生成一直重試。
+    global.fetch = async () => { calls += 1; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'not json' }] } }] }) }; };
+    try {
+      await assert.rejects(shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id }));
+      assert.equal(calls, 2);
+      assert.equal(storedScript(script).geminiCallCount, 2);
+    } finally { env.shortScriptMaxCalls = saved; }
+  });
+
+  it('計次之前的舊腳本至少每版算用過一次', async () => {
+    const script = await createScript();
+    const stored = store.shortScripts.find((item) => String(item._id) === String(script._id));
+    stored.versions = Array.from({ length: 3 }, (unused, index) => ({ versionNo: index + 1, payload: { shots: [] } }));
+    stored.status = 'changes_requested';
+    const saved = env.shortScriptMaxCalls;
+    env.shortScriptMaxCalls = 3;
+    try {
+      await assert.rejects(
+        shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id }),
+        { code: 'SHORT_SCRIPT_CALL_LIMIT_EXCEEDED' },
+      );
+    } finally { env.shortScriptMaxCalls = saved; }
   });
 
   // 讓 provider 停在「等一個可手動放行的 promise」，確保兩個請求都在任何寫入前讀完腳本。
@@ -537,6 +689,117 @@ describe('shortScript.service 審核迴圈', () => {
     assert.equal(restored.status, 'generated');
     assert.equal(restored.dismissReason, null);
     assert.equal(restored.versions.length, 1);
+  });
+
+  it('數位分身核准腳本後狀態轉 script_approved，並記下核准人', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+
+    const approved = await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+
+    assert.equal(approved.status, 'script_approved');
+    assert.equal(String(approved.versions[0].approvedBy), String(ids.teacher));
+    assert.ok(approved.versions[0].approvedAt);
+  });
+
+  it('還沒產生腳本不能核准', async () => {
+    const script = await createScript();
+
+    await assert.rejects(
+      () => shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' }),
+      { code: 'SHORT_SCRIPT_STATE_INVALID' },
+    );
+  });
+
+  it('已核准的腳本要先撤回核准，才能重新產生或要求修改', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+
+    await assert.rejects(
+      () => shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id }),
+      { code: 'SHORT_SCRIPT_STATE_INVALID' },
+    );
+    await assert.rejects(
+      () => shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'request_changes', feedbackType: 'narrative', feedback: '改' }),
+      { code: 'SHORT_SCRIPT_STATE_INVALID' },
+    );
+    assert.equal(storedScript(script).status, 'script_approved');
+  });
+
+  it('影片還沒傳回前可撤回核准，回到 generated 並清掉核准紀錄', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+
+    const withdrawn = await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'withdraw_approval' });
+
+    assert.equal(withdrawn.status, 'generated');
+    assert.equal(withdrawn.versions[0].approvedBy, null);
+  });
+
+  it('成品被退回後仍可撤回核准回去改腳本', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+    store.shortAssets.push({ sourceScriptId: script._id, status: 'draft', reviewStatus: 'rejected' });
+
+    const withdrawn = await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'withdraw_approval' });
+
+    assert.equal(withdrawn.status, 'generated');
+  });
+
+  it('影片已傳回、等待審核時不能撤回核准', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+    store.shortAssets.push({ sourceScriptId: script._id, status: 'draft', reviewStatus: 'pending' });
+
+    await assert.rejects(
+      () => shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'withdraw_approval' }),
+      { code: 'SHORT_SCRIPT_STATE_INVALID' },
+    );
+    assert.equal(storedScript(script).status, 'script_approved');
+  });
+
+  it('沒有核准的腳本不能撤回核准', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+
+    await assert.rejects(
+      () => shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'withdraw_approval' }),
+      { code: 'SHORT_SCRIPT_STATE_INVALID' },
+    );
+  });
+
+  it('已核准的數位分身可以不做這支，恢復後回到已核准', async () => {
+    const script = await createScript();
+    stubGeneration();
+    await shortScriptService.generateScriptVersion({ user: TEACHER, scriptId: script._id });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'approve_script' });
+    await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'dismiss' });
+
+    const restored = await shortScriptService.submitReview({ user: TEACHER, scriptId: script._id, decision: 'restore' });
+
+    assert.equal(restored.status, 'script_approved');
+  });
+
+  it('讀取腳本時每段依據附上原片的播放方式，可以跳到那個時間', async () => {
+    const script = await createScript();
+
+    const fetched = await shortScriptService.getScriptById({ user: TEACHER, scriptId: script._id });
+
+    const playback = fetched.evidence[0].playback;
+    assert.equal(playback.videoObjectId, String(ids.teacherVideo));
+    assert.equal(typeof playback.local, 'boolean');
+    assert.ok('youtubeVideoId' in playback);
+    assert.equal(store.shortScripts.find((item) => String(item._id) === String(script._id)).evidence[0].playback, undefined);
   });
 
   it('非課程 owner 不得審核', async () => {

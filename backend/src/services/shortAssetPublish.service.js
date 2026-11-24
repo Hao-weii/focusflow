@@ -27,6 +27,7 @@ const { burnAiLabel } = require('./shortAssetAiLabel.service');
 const {
   SHORT_ASSET_REVIEW_STATUSES,
   SHORT_ASSET_STATUSES,
+  SHORT_SCRIPT_STATUSES,
   YOUTUBE_AVAILABILITIES,
   YOUTUBE_UPLOAD_STATUSES,
 } = require('../constants/enums');
@@ -591,6 +592,11 @@ async function createAssetFromScriptOwned({
         409,
         'SHORT_SCRIPT_STATE_INVALID',
       );
+    }
+
+    // 老師核准腳本後才能傳回影片（與原片剪輯的核准講稿對齊）；已上架的腳本可另傳一支。
+    if (![SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED, SHORT_SCRIPT_STATUSES.APPROVED].includes(script.status)) {
+      throw new AppError('Approve the script before returning the video.', 409, 'SHORT_SCRIPT_STATE_INVALID');
     }
 
     // 沒指定版本就用最新一版；指定了就必須真的存在，不得默默改用別版——

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recoverLocalPlayback, resolveVideoPlayback } from '../src/pages/studentPlayback.js';
 import { waitingUploadText, describeSwitch } from '../src/services/youtubeLifecycle.js';
-import { deriveDisplayStatus, describeAssetState, groupUploadScripts } from '../src/services/shortScriptStatus.js';
+import { deriveDisplayStatus } from '../src/services/shortScriptStatus.js';
+import { describeShort } from '../src/services/recutFlow.js';
 import { toChineseErrorMessage } from '../src/utils/errorMessages.js';
 
 test('playback keeps local source while YouTube ID exists and switches only when source changes', () => {
@@ -15,12 +16,10 @@ test('playback keeps local source while YouTube ID exists and switches only when
 });
 test('waiting videos and short assets communicate automatic retry and remain in waiting group', () => {
   assert.match(waitingUploadText({ status: 'waiting', nextRetryAt: '2026-10-29T00:00:00Z' }), /自動補傳/);
-  const script = { _id: 's', status: 'draft' };
+  const script = { _id: 's', status: 'script_approved' };
   const asset = { id: 'a', sourceScriptId: 's', status: 'draft', upload: { status: 'waiting' } };
   assert.equal(deriveDisplayStatus(script, [asset]).key, 'upload_waiting');
-  assert.equal(describeAssetState(asset).youtube, '等待自動補傳');
-  assert.equal(groupUploadScripts([script], [asset]).waiting.length, 1);
-  assert.equal(groupUploadScripts([script], [asset]).action.length, 0);
+  assert.equal(describeShort(script, [asset]).bucket, 'waiting');
 });
 test('storage errors and privacy switch communicate their actual state', () => {
   assert.match(toChineseErrorMessage({ code: 'UPLOAD_STORAGE_LOW', status: 507 }), /儲存空間不足/);

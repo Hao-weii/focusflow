@@ -92,7 +92,7 @@ function stubYouTubeUpload({ failAt = null } = {}) {
   };
 }
 
-function addScript({ versionCount = 2 } = {}) {
+function addScript({ versionCount = 2, status = 'approved' } = {}) {
   const versions = [];
   for (let index = 1; index <= versionCount; index += 1) {
     versions.push({ versionNo: index, payload: { shots: [] }, generatedAt: '2026-09-01T00:00:00.000Z' });
@@ -104,7 +104,7 @@ function addScript({ versionCount = 2 } = {}) {
     topicKey: '什麼是過擬合',
     evidence: [],
     versions,
-    status: 'approved',
+    status,
     createdBy: ids.teacher,
     createdAt: '2026-09-01T00:00:00.000Z',
   };
@@ -207,6 +207,34 @@ describe('短影片上架（WO-08）', () => {
       assert.equal(response.body.data.reviewStatus, 'pending');
       assert.equal(response.body.data.sourceScriptId, String(script._id));
       assert.equal(response.body.data.sourceVersionNo, 1);
+    });
+
+    it('腳本核准後可以傳回影片', async () => {
+      const script = addScript({ status: 'script_approved' });
+      const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
+
+      const response = await jsonRequest(baseUrl, `/api/v1/short-scripts/${script._id}/asset`, {
+        method: 'POST',
+        token,
+        body: buildAssetForm({ versionNo: 2 }),
+      });
+
+      assert.equal(response.status, 201);
+    });
+
+    it('腳本還沒核准時不能傳回影片', async () => {
+      const script = addScript({ status: 'generated' });
+      const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
+
+      const response = await jsonRequest(baseUrl, `/api/v1/short-scripts/${script._id}/asset`, {
+        method: 'POST',
+        token,
+        body: buildAssetForm({ versionNo: 2 }),
+      });
+
+      assert.equal(response.status, 409);
+      assert.equal(response.body.error.code, 'SHORT_SCRIPT_STATE_INVALID');
+      assert.equal(store.shortAssets.length, 0);
     });
 
     it('同一份腳本尚未上架的資產再上傳時換代，不另建新資產', async () => {

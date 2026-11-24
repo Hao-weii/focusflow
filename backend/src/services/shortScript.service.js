@@ -1,7 +1,8 @@
+const { randomUUID } = require('crypto');
 const ShortScript = require('../models/shortScript.model');
 const ShortAsset = require('../models/shortAsset.model');
 const { productionMode: readProductionMode } = require('./recutState.service');
-const { PRODUCTION_MODES } = require('../constants/recut');
+const { PRODUCTION_MODES, RECUT_GENERATION_BATCH_LIMIT } = require('../constants/recut');
 const VideoSegment = require('../models/videoSegment.model');
 const AppError = require('../utils/appError');
 const env = require('../config/env');
@@ -15,6 +16,7 @@ const {
   SHORT_SCRIPT_STATUSES,
   SHORT_SCRIPT_FEEDBACK_TYPES,
   SHORT_ASSET_REVIEW_REASON_CODES,
+  SHORT_ASSET_CONTENT_REASON_CODES,
   USAGE_LOG_EVENTS,
 } = require('../constants/enums');
 
@@ -171,7 +173,8 @@ function buildEvidence(expandedMatches, { limit } = {}) {
  * 第 3 層（涵蓋度過濾）在此以 minEvidenceItems 落地；
  * 第 4 層（弧線適用性判定）需要 LLM，留到腳本生成的工作項。
  */
-async function createScriptWithFrozenEvidence({ user, courseId, topicKey = null, productionMode = PRODUCTION_MODES.AVATAR } = {}) {
+// productionMode 必填，不再預設數位分身（2026-11-23 決策 Q5）。
+async function createScriptWithFrozenEvidence({ user, courseId, topicKey = null, productionMode } = {}) {
   assertObjectId(courseId, 'course');
   if (!Object.values(PRODUCTION_MODES).includes(productionMode)) {
     throw new AppError('productionMode must be avatar or recut.', 400, 'VALIDATION_ERROR');
@@ -315,8 +318,18 @@ const ALLOWED_TRANSITIONS = {
     SHORT_SCRIPT_STATUSES.DISMISSED,
   ],
   [SHORT_SCRIPT_STATUSES.GENERATED]: [
+    SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED,
+    // 核准腳本之前已上傳、審核中的舊資料，通過審核後仍要能標成已上架。
     SHORT_SCRIPT_STATUSES.APPROVED,
     SHORT_SCRIPT_STATUSES.CHANGES_REQUESTED,
+    SHORT_SCRIPT_STATUSES.DISMISSED,
+  ],
+  // 老師核准腳本後交給教授製作（與原片剪輯對齊）。影片傳回前可撤回核准回到 generated；
+  // 成品因內容問題退回時轉 changes_requested；只有聲音、畫面、字幕問題時維持這個狀態，重新傳回影片。
+  [SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED]: [
+    SHORT_SCRIPT_STATUSES.GENERATED,
+    SHORT_SCRIPT_STATUSES.CHANGES_REQUESTED,
+    SHORT_SCRIPT_STATUSES.APPROVED,
     SHORT_SCRIPT_STATUSES.DISMISSED,
   ],
   [SHORT_SCRIPT_STATUSES.CHANGES_REQUESTED]: [
@@ -363,6 +376,52 @@ function scriptChangedError() {
   );
 }
 
+// 已用的 Gemini 呼叫次數。計次（geminiCallCount）是 2026-11-23 才加的，舊腳本至少每版用過一次。
+function usedGeminiCalls(script) {
+  return Math.max(Number(script.geminiCallCount) || 0, (script.versions || []).length);
+}
+
+// 回傳這支短片還能呼叫幾次；用完回 409，老師改用手動修改或原片剪輯。
+function assertCallBudget(script) {
+  const remaining = env.shortScriptMaxCalls - usedGeminiCalls(script);
+  if (remaining <= 0) {
+    throw new AppError(`This short script has used all ${env.shortScriptMaxCalls} AI calls.`, 409, 'SHORT_SCRIPT_CALL_LIMIT_EXCEEDED');
+  }
+  return remaining;
+}
+
+function countGeminiCall(scriptId) {
+  return ShortScript.findByIdAndUpdate(scriptId, { $inc: { geminiCallCount: 1 } });
+}
+
+function generationCancelledError() {
+  return new AppError('The script generation was cancelled.', 409, 'SHORT_SCRIPT_GENERATION_CANCELLED');
+}
+
+// 背景產生：只有還在 running 時才記一次並繼續呼叫；已被取消就停下。
+async function countBackgroundCall(scriptId, runId) {
+  const counted = await ShortScript.findOneAndUpdate(
+    { _id: scriptId, 'generation.state': 'running', 'generation.runId': runId },
+    { $inc: { geminiCallCount: 1 } },
+  );
+  if (!counted) throw generationCancelledError();
+}
+
+function approvedScriptLockedError() {
+  return new AppError(
+    'Withdraw the script approval before changing this script.',
+    409,
+    'SHORT_SCRIPT_STATE_INVALID',
+  );
+}
+
+// 撤回核准只在影片還沒傳回時開放：已傳回、審核中或已核准的成品要走成品審核。
+// 被退回或已封存的成品不擋——老師正要改腳本重來。
+function assetBlocksWithdrawal(asset) {
+  if (asset.status === 'archived') return false;
+  return asset.reviewStatus !== 'rejected';
+}
+
 async function loadScriptForManage({ user, scriptId }) {
   assertObjectId(scriptId, 'short script');
 
@@ -404,14 +463,20 @@ function latestVersion(script) {
  *   - narrative 類回饋 → 沿用同一份證據，只重寫敘事
  * 若不分流、一律重生敘事，模型會在錯誤的證據上反覆重寫，越改越像編的。
  */
-async function generateScriptVersion({ user, scriptId } = {}) {
-  const { script, course } = await loadScriptForManage({ user, scriptId });
+function assertCanGenerate(script) {
   assertAvatarMode(script);
+  // script_approved → generated 只開放給「撤回核准」，已核准的腳本要先撤回才能重新產生。
+  if (script.status === SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED) throw approvedScriptLockedError();
   assertTransition(script.status, SHORT_SCRIPT_STATUSES.GENERATED);
-  // 每支短片的產生次數有上限，避免重複按「重新產生」一直花 Gemini 費用。
-  if ((script.versions || []).length >= env.shortScriptMaxVersions) {
-    throw new AppError(`This short script has reached the ${env.shortScriptMaxVersions}-version limit.`, 409, 'SHORT_SCRIPT_VERSION_LIMIT_EXCEEDED');
-  }
+  // 每支短片合計的 Gemini 呼叫有上限，避免重複按「重新產生」一直花費用。
+  return assertCallBudget(script);
+}
+
+// runId：背景產生那一次的識別碼（startScriptGeneration 設定）；直接呼叫時為 null。
+async function generateScriptVersion({ user, scriptId, runId = null } = {}) {
+  const { script, course } = await loadScriptForManage({ user, scriptId });
+  if (!runId && script.generation?.state === 'running') throw generationRunningError();
+  const remainingCalls = assertCanGenerate(script);
 
   const previous = latestVersion(script);
   const feedbackType = previous?.feedbackType || null;
@@ -450,6 +515,9 @@ async function generateScriptVersion({ user, scriptId } = {}) {
     usedMetaphors,
     // narrative 類回饋要帶進 prompt；retrieval 類已經換過證據，不重複施加敘事指示。
     feedback: feedbackType === SHORT_SCRIPT_FEEDBACK_TYPES.NARRATIVE ? feedback : null,
+    attemptLimit: remainingCalls,
+    // 背景產生時每次呼叫前確認還沒被取消；取消後不再送出下一次呼叫。
+    onCall: () => (runId ? countBackgroundCall(script._id, runId) : countGeminiCall(script._id)),
   });
 
   const version = {
@@ -483,12 +551,18 @@ async function generateScriptVersion({ user, scriptId } = {}) {
   });
 
   const updated = await ShortScript.findOneAndUpdate(
-    unchangedScriptFilter(script),
+    // 背景產生被取消後，晚到的結果不寫入。
+    { ...unchangedScriptFilter(script), ...(runId ? { 'generation.state': 'running', 'generation.runId': runId } : {}) },
     {
       $set: {
         status: SHORT_SCRIPT_STATUSES.GENERATED,
         evidence,
         evidenceFrozenAt,
+        'generation.state': null,
+        'generation.runId': null,
+        'generation.finishedAt': new Date(),
+        'generation.errorCode': null,
+        'generation.errorMessage': null,
       },
       $push: { versions: version },
     },
@@ -498,10 +572,91 @@ async function generateScriptVersion({ user, scriptId } = {}) {
   return updated;
 }
 
+function generationRunningError() {
+  return new AppError('The script is still being generated.', 409, 'SHORT_SCRIPT_STATE_INVALID');
+}
+
+// 一批最多 5 支（與原片剪輯共用）：同一門課已有 5 支原片剪輯在排隊或產生講稿、或數位分身在產生腳本時，不再接受新的。
+async function assertSharedBatchLimit(script) {
+  const busy = (await ShortScript.find({ courseId: script.courseId }).lean())
+    .filter((item) => String(item._id) !== String(script._id))
+    .filter((item) => (readProductionMode(item) === PRODUCTION_MODES.RECUT
+      ? ['queued', 'generating'].includes(item.recut?.state)
+      : item.generation?.state === 'running'));
+  if (busy.length >= RECUT_GENERATION_BATCH_LIMIT) {
+    throw new AppError(`同一門課最多同時產生 ${RECUT_GENERATION_BATCH_LIMIT} 支短片的講稿，請等目前的完成後再開始。`,
+      409, 'RECUT_BATCH_LIMIT_EXCEEDED');
+  }
+}
+
+// 背景失敗時給老師看的原因只留錯誤碼與英文訊息，前端依錯誤碼轉成中文；不保存模型原始輸出。
+async function markGenerationFailed(scriptId, error, runId = null) {
+  await ShortScript.findOneAndUpdate({ _id: scriptId, 'generation.state': 'running', ...(runId ? { 'generation.runId': runId } : {}) }, {
+    $set: {
+      'generation.state': 'failed',
+      'generation.finishedAt': new Date(),
+      'generation.errorCode': error?.code || 'SHORT_SCRIPT_GENERATION_FAILED',
+      'generation.errorMessage': String(error?.message || '').slice(0, 300) || null,
+    },
+  });
+}
+
+/**
+ * 在背景產生腳本（2026-11-23 與原片剪輯對齊）：先檢查狀態、額度與每門課 5 支的共用上限，
+ * 標成 running 後立刻回應，產生在背景進行；完成後狀態轉 generated，失敗記在 generation。
+ * 重新產生（generated → 先要求修改）由前端依序呼叫 review 再呼叫這裡。
+ */
+async function startScriptGeneration({ user, scriptId, run = setImmediate } = {}) {
+  const { script } = await loadScriptForManage({ user, scriptId });
+  if (script.generation?.state === 'running') throw generationRunningError();
+  assertCanGenerate(script);
+  await assertSharedBatchLimit(script);
+
+  const runId = randomUUID();
+  const started = await ShortScript.findOneAndUpdate(
+    { _id: script._id, status: script.status, 'generation.state': { $ne: 'running' } },
+    { $set: { generation: { state: 'running', runId, startedAt: new Date(), finishedAt: null, errorCode: null, errorMessage: null } } },
+    { new: true },
+  );
+  if (!started) throw scriptChangedError();
+
+  run(() => {
+    generateScriptVersion({ user, scriptId, runId })
+      .catch((error) => markGenerationFailed(script._id, error, runId))
+      .catch((error) => console.error('[shortScript] failed to record generation failure', { scriptId: String(script._id), message: error.message }));
+  });
+  return started;
+}
+
+/**
+ * 取消背景產生（與原片剪輯可取消產生講稿對齊）。腳本回到原本的步驟（待產生或需修改），
+ * 不新增版本；已送出的 Gemini 呼叫照算額度，之後的呼叫不再送出，晚到的結果也不寫入。
+ */
+async function cancelScriptGeneration({ user, scriptId } = {}) {
+  const { script } = await loadScriptForManage({ user, scriptId });
+  assertAvatarMode(script);
+  const updated = await ShortScript.findOneAndUpdate(
+    { _id: script._id, 'generation.state': 'running' },
+    { $set: { 'generation.state': null, 'generation.runId': null, 'generation.finishedAt': new Date(), 'generation.errorCode': null, 'generation.errorMessage': null } },
+    { new: true },
+  );
+  if (!updated) throw new AppError('There is no script generation to cancel.', 409, 'SHORT_SCRIPT_STATE_INVALID');
+  return updated;
+}
+
+// 後端重啟時，還標著 running 的背景產生已經中斷：改成 failed，老師按重新產生即可（不自動重跑，避免重複花費）。
+async function recoverInterruptedGenerations() {
+  const stale = await ShortScript.find({ 'generation.state': 'running' }).lean();
+  for (const script of stale) {
+    await markGenerationFailed(script._id, { code: 'SHORT_SCRIPT_GENERATION_INTERRUPTED', message: 'The backend restarted during generation.' });
+  }
+  return stale.length;
+}
+
 /**
  * 教師審核（規格書 WO-06 / DR-09）。
  *
- * @param {'request_changes'|'dismiss'|'return_to_picker'|'restore'} decision
+ * @param {'approve_script'|'withdraw_approval'|'request_changes'|'dismiss'|'return_to_picker'|'restore'} decision
  * @param {'retrieval'|'narrative'} feedbackType  request_changes 時必填，系統不猜
  */
 async function submitReview({
@@ -511,6 +666,12 @@ async function submitReview({
   // 不做這支與恢復兩種產片方式共用（UX-26）；退回修改只屬於數位分身。
   if (['dismiss', 'restore', 'return_to_picker'].includes(decision)) return setScriptClosed({ script, decision, feedback });
   assertAvatarMode(script);
+  if (decision === 'approve_script') return approveScript({ user, script });
+  if (decision === 'withdraw_approval') return withdrawApproval({ script });
+  // 已核准的腳本要先撤回核准才能要求修改（成品內容被退回時由 applyAssetRejection 處理）。
+  if (decision === 'request_changes' && script.status === SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED) {
+    throw approvedScriptLockedError();
+  }
 
   // approved 不開放人工按出來（2026-09-09 決議）：它只有一種來源——這份腳本的影片
   // 已成功上架 YouTube（markScriptPublished）。兩種來源會讓「已上架」這個標籤不可信。
@@ -563,6 +724,45 @@ async function submitReview({
   return updated;
 }
 
+// 數位分身的「核准腳本」：與原片剪輯的核准講稿對齊，核准後才能交給教授製作、傳回影片。
+async function approveScript({ user, script }) {
+  const versions = script.versions || [];
+  if (!versions.length) {
+    throw new AppError('The script has no generated version to approve.', 409, 'SHORT_SCRIPT_STATE_INVALID');
+  }
+  assertTransition(script.status, SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED);
+  const last = versions.length - 1;
+  const updated = await ShortScript.findOneAndUpdate(unchangedScriptFilter(script), {
+    $set: {
+      status: SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED,
+      [`versions.${last}.approvedBy`]: user?.id || null,
+      [`versions.${last}.approvedAt`]: new Date(),
+    },
+  }, { new: true });
+  if (!updated) throw scriptChangedError();
+  return updated;
+}
+
+// 撤回核准：影片還沒傳回前，老師可以回到確認腳本重新修改。教授可能已開始製作，由團隊通知停手（UX-28 不記交接）。
+async function withdrawApproval({ script }) {
+  if (script.status !== SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED) {
+    throw new AppError('Only an approved script can be withdrawn.', 409, 'SHORT_SCRIPT_STATE_INVALID');
+  }
+  const assets = await ShortAsset.find({ sourceScriptId: script._id }).lean();
+  if (assets.some(assetBlocksWithdrawal)) {
+    throw new AppError('The video has already been returned. Review it instead.', 409, 'SHORT_SCRIPT_STATE_INVALID');
+  }
+  const last = (script.versions || []).length - 1;
+  const updated = await ShortScript.findOneAndUpdate(unchangedScriptFilter(script), {
+    $set: {
+      status: SHORT_SCRIPT_STATUSES.GENERATED,
+      ...(last >= 0 ? { [`versions.${last}.approvedBy`]: null, [`versions.${last}.approvedAt`]: null } : {}),
+    },
+  }, { new: true });
+  if (!updated) throw scriptChangedError();
+  return updated;
+}
+
 // recut 正在產生、製作或已核准上架時不能收起；寫入時比對 recut.revision，
 // 避免讀完之後剛好開始產生講稿。
 const RECUT_CLOSE_BLOCKED = ['queued', 'generating', 'updating', 'render_queued', 'rendering', 'asset_approved', 'published'];
@@ -577,6 +777,8 @@ function assetBlocksTopicReturn(asset) {
 async function setScriptClosed({ script, decision, feedback }) {
   const recut = readProductionMode(script) === PRODUCTION_MODES.RECUT;
   let update;
+  // 數位分身正在背景產生腳本時不能收起，和原片剪輯產生講稿中一樣（UX-26）。
+  if (decision !== 'restore' && !recut && script.generation?.state === 'running') throw generationRunningError();
   if (decision !== 'restore') {
     if (decision === 'return_to_picker' && script.status === SHORT_SCRIPT_STATUSES.APPROVED) {
       throw scriptChangedError();
@@ -654,8 +856,15 @@ function buildFeedbackFromReasons(reasons = []) {
     .join('；');
 }
 
+// 退回範圍與原片剪輯一致：有內容類原因（內容不正確、不完整、其他）回到腳本；只有聲音、畫面、字幕問題時腳本不動。
+function isContentRejection(reasons = []) {
+  return reasons.some((reason) => SHORT_ASSET_CONTENT_REASON_CODES.includes(reason?.code));
+}
+
 /**
- * 成品影片被退回時，讓對應的腳本回到 changes_requested 並帶上回饋（規格書 DR-20）。
+ * 成品影片被退回時依原因決定腳本去向（規格書 DR-20，2026-11-23 與原片剪輯對齊）：
+ * 內容類原因讓腳本回到 changes_requested 並帶上回饋，老師改好要重新核准；
+ * 只有聲音、畫面、字幕問題時腳本維持（或補成）已核准，重新傳回影片即可。
  *
  * 由 shortAsset.service 在成品審核退回後呼叫。**不得因為這裡失敗而讓成品審核失敗**——
  * 審核當下已經寫入資料庫，這裡再拋錯會留下「審核已記錄但 API 回錯誤」的不一致狀態。
@@ -676,6 +885,16 @@ async function applyAssetRejection({
   }
 
   const allowed = ALLOWED_TRANSITIONS[script.status] || [];
+  if (!isContentRejection(reasons)) {
+    // 核准腳本之前就上傳的舊資料（generated）補成已核准，讓老師直接重新傳回影片。
+    if (script.status === SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED) return script;
+    if (!allowed.includes(SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED)) return null;
+    return ShortScript.findOneAndUpdate(
+      { _id: script._id, status: script.status },
+      { $set: { status: SHORT_SCRIPT_STATUSES.SCRIPT_APPROVED } },
+      { new: true },
+    );
+  }
   if (!allowed.includes(SHORT_SCRIPT_STATUSES.CHANGES_REQUESTED)) {
     return null;
   }
@@ -743,7 +962,8 @@ async function getScriptById({ user, scriptId } = {}) {
   const course = await getCourseByIdOrThrow(script.courseId);
   await assertCanManageCourse(user, course);
 
-  return { ...script, productionMode: readProductionMode(script) };
+  const withPlayback = await buildEvidencePlayback(course);
+  return withPlayback({ ...script, productionMode: readProductionMode(script) });
 }
 
 async function listCourseScripts({ user, courseId } = {}) {
@@ -753,7 +973,40 @@ async function listCourseScripts({ user, courseId } = {}) {
   await assertCanManageCourse(user, course);
 
   const scripts = await ShortScript.find({ courseId: course._id }).lean();
-  return scripts.map((script) => ({ ...script, productionMode: readProductionMode(script) }));
+  const withPlayback = await buildEvidencePlayback(course);
+  return scripts.map((script) => withPlayback({ ...script, productionMode: readProductionMode(script) }));
+}
+
+// 數位分身逐句改稿的「依據」要能跳到原片那個時間（2026-11-23 決策 Q1）。
+// 證據裡的 videoId 可能是 Video 的 _id 或管線的 videoId，讀取時才對到課程影片，回傳播放方式；
+// 不寫回資料庫。本機原片優先（老師可以就地聽，和原片剪輯聽原音一樣），沒有本機檔才用 YouTube。
+async function buildEvidencePlayback(course) {
+  let videos = [];
+  try {
+    ({ videos } = await require('./bridgeScope.service').collectScopedVideos(course));
+  } catch {
+    videos = [];
+  }
+  const lookup = (videoId) => videos.find((video) => [video._id, video.videoId, video.video_id]
+    .filter(Boolean).some((id) => String(id) === String(videoId)));
+  return (script) => ({
+    ...script,
+    evidence: (script.evidence || []).map((item) => {
+      const video = item.videoId ? lookup(item.videoId) : null;
+      if (!video) return { ...item, playback: null };
+      const localAvailable = env.localPlaybackEnabled && Boolean(video.filePath || video.file_path)
+        && !video.localCleanupAt && !video.youtubeUpload?.localCleanupAt
+        && video.localPlayback?.compatible !== false && !video.metadataOnly;
+      return {
+        ...item,
+        playback: {
+          videoObjectId: String(video._id),
+          local: localAvailable,
+          youtubeVideoId: video.youtubeVideoId || video.youtube_video_id || null,
+        },
+      };
+    }),
+  });
 }
 
 function assertAvatarMode(script) {
@@ -766,6 +1019,9 @@ module.exports = {
   createScriptWithFrozenEvidence,
   loadExcludedTopicKeys,
   generateScriptVersion,
+  startScriptGeneration,
+  cancelScriptGeneration,
+  recoverInterruptedGenerations,
   submitReview,
   getScriptById,
   listCourseScripts,
@@ -774,5 +1030,14 @@ module.exports = {
   applyAssetRejection,
   markScriptPublished,
   resolveFeedbackTypeFromReasons,
+  isContentRejection,
   ALLOWED_TRANSITIONS,
+  // 逐句改稿（shortScriptEdit.service）共用的讀取、額度與並行保護。
+  loadScriptForManage,
+  assertAvatarMode,
+  assertCallBudget,
+  countGeminiCall,
+  unchangedScriptFilter,
+  scriptChangedError,
+  latestVersion,
 };

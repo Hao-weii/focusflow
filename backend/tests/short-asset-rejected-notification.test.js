@@ -18,9 +18,16 @@ describe('成品退回通知', () => {
     assert.doesNotMatch(notification.content, /重新生成/);
   });
 
-  it('數位分身的退回通知說明改好影片後重新傳回', async () => {
+  it('數位分身只有聲音、畫面、字幕問題時，通知說明改好影片後重新傳回', async () => {
     await notifyShortAssetRejected({ asset: asset(), script: { _id: newObjectId(), createdBy: ids.teacher }, reasons: [{ code: 'audioIssue' }] });
     const [notification] = store.notifications;
     assert.match(notification.content, /重新傳回/);
+  });
+
+  it('數位分身因內容退回時，通知說明修改腳本後重新核准', async () => {
+    await notifyShortAssetRejected({ asset: asset(), script: { _id: newObjectId(), createdBy: ids.teacher }, reasons: [{ code: 'visualQuality' }, { code: 'contentIncorrect' }] });
+    const [notification] = store.notifications;
+    assert.match(notification.content, /修改腳本後重新核准/);
+    assert.doesNotMatch(notification.content, /重新傳回/);
   });
 });

@@ -2,20 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Ic } from '../components/Icons';
 import useCompactLayout from '../hooks/useCompactLayout';
 import useVisiblePolling from '../hooks/useVisiblePolling';
-import { FEEDBACK_TYPES, generateVersion, latestVersion, retryAssetUpload, reviewScript, uploadAsset } from '../services/shortScript.js';
+import { FEEDBACK_TYPES, cancelGeneration, checkFlow, generateVersion, latestVersion, retryAssetUpload, reviewScript, rewriteShot, uploadAsset } from '../services/shortScript.js';
 import { findScriptAsset } from '../services/shortScriptStatus.js';
-import { renderScriptMarkdown } from '../services/shortScriptTemplate.js';
+import { SHORT_TOTAL_WARN_SEC, arrangeShots, renderScriptMarkdown } from '../services/shortScriptTemplate.js';
 import { getReviewErrorMessage, submitReviewAndReadback, validateRejectionReasons } from '../services/videoReview.js';
-import { AVATAR_STEPS, canChangeShort, describeAvatar, formatShotRange, recutErrorText } from '../services/recutFlow.js';
+import { AVATAR_STEPS, canChangeShort, describeAvatar, recutErrorText } from '../services/recutFlow.js';
+import AvatarShotList from './AvatarShotList';
 import { setProductionMode } from '../services/recut.js';
 import { formatFileSize, validateVideoFile } from './teacherUploadUtils';
 import { ConfirmDialog, FlowStrip, HelpTip, PrimaryAction, RejectReasonFields, SheetDialog, StateChip, StatusCard } from './recutUi';
 
-// 數位分身短片的審閱畫面（UX-24）：系統產生腳本；教授在地端做好影片後傳回，確認成品後上架。
-// 版面與 recut 相同：中欄問題、流程列與內容，右欄（手機為底部固定列）唯一的主要按鈕。
+// 數位分身短片的審閱畫面（UX-24）：和原片剪輯同樣三步——確認腳本（核准）→ 製作短片（教授在地端做好後傳回）
+// → 確認成品後上架。版面與 recut 相同：中欄問題、流程列與內容，右欄（手機為底部固定列）唯一的主要按鈕。
 
 const YT_ORIGIN = 'https://www.youtube.com';
 const BUSY_TEXT = {
+  generating: '正在產生腳本',
   uploading: '影片傳送中',
   upload_waiting: '等待上傳',
   upload_needs_admin: '等管理員確認上傳',
@@ -31,7 +33,6 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [metaphor, setMetaphor] = useState(0);
   const [mode, setMode] = useState(null); // 'regenerate' | 'reject'
   const [feedbackType, setFeedbackType] = useState(FEEDBACK_TYPES[0].value);
   const [feedback, setFeedback] = useState('');
@@ -42,6 +43,7 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [dismissOpen, setDismissOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const fileRef = useRef(null);
   const headingRef = useRef(null);
   const [announcement, setAnnouncement] = useState('');
@@ -70,11 +72,35 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
   };
 
   const generate = () => run('generate', () => generateVersion(scriptId));
+  const cancel = () => run('cancel', () => cancelGeneration(scriptId));
   const regenerate = () => run('regenerate', async () => {
     if (script.status === 'generated') await reviewScript(scriptId, { decision: 'request_changes', feedback: feedback.trim() || undefined, feedbackType });
     await generateVersion(scriptId);
     setMode(null);
     setFeedback('');
+  });
+  // 改過句子還沒檢查時，先檢查前後句接不接得上（Q1-1a）：都接得上就直接核准；有問題就停下、標在句子下方，
+  // 老師可以修改，或再按一次照樣核准。
+  const approve = () => run('approve_script', async () => {
+    if (version?.edited && !version?.flowCheck) {
+      const checked = await checkFlow(scriptId);
+      const issues = latestVersion(checked)?.flowCheck?.issues || [];
+      if (issues.length) {
+        setNotice(`有 ${issues.length} 處前後句可能接不上，已標在句子下方。`);
+        return;
+      }
+    }
+    await reviewScript(scriptId, { decision: 'approve_script' });
+  });
+  const [rewriting, setRewriting] = useState(null); // { shot, note }
+  const rewrite = () => run('rewrite', async () => {
+    await rewriteShot(scriptId, rewriting.shot.shotNo, rewriting.note.trim());
+    setRewriting(null);
+  });
+  // 影片傳回前可撤回核准回去改腳本；教授可能已經開始做，由團隊通知停手（UX-28 不記交接）。
+  const withdraw = () => run('withdraw', async () => {
+    await reviewScript(scriptId, { decision: 'withdraw_approval' });
+    setWithdrawOpen(false);
   });
   const dismiss = () => run('dismiss', async () => {
     await reviewScript(scriptId, { decision: 'dismiss' });
@@ -86,7 +112,8 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
     setSwitchOpen(false);
   });
   const restore = () => run('reopen', () => reviewScript(scriptId, { decision: 'restore' }));
-  const markdown = version ? renderScriptMarkdown(script, version, metaphor) : '';
+  // 視覺隱喻不給老師選，下載給教授的腳本固定用第一個（決策 Q9-1、Q9-2）。
+  const markdown = version ? renderScriptMarkdown(script, version) : '';
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(markdown);
@@ -144,10 +171,12 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
   const waitingOutside = Boolean(BUSY_TEXT[info.state]) || (info.state === 'in_review' && !asset?.youtubeVideoId);
   useVisiblePolling(() => { onChanged?.()?.catch?.(() => {}); }, 8000, waitingOutside);
 
-  const scriptStage = ['to_generate', 'changes_requested'].includes(info.state);
+  const scriptStage = ['to_generate', 'to_approve', 'changes_requested', 'generate_failed'].includes(info.state);
   const uploadStage = ['to_film', 'asset_rejected'].includes(info.state);
   const reviewStage = info.state === 'in_review';
-  const canRevise = version && (scriptStage || uploadStage);
+  // 已核准的腳本要先撤回核准才能重新產生（後端也會擋）。
+  const canRevise = version && scriptStage;
+  const canWithdraw = uploadStage && script.status === 'script_approved';
 
   const modeAction = mode === 'regenerate'
     ? { label: '重新產生', onClick: regenerate, busy: pending === 'regenerate' }
@@ -156,7 +185,13 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
   let primary = null;
   if (info.state === 'dismissed') primary = { label: '恢復', onClick: restore, busy: pending === 'reopen' };
   else if (info.state === 'to_generate') primary = { label: '產生腳本', onClick: generate, busy: pending === 'generate' };
-  else if (info.state === 'changes_requested') primary = { label: '重新產生', onClick: generate, busy: pending === 'generate' };
+  else if (info.state === 'to_approve') {
+    const flowIssues = version?.flowCheck?.issues?.length || 0;
+    primary = version?.edited && !version?.flowCheck
+      ? { label: '檢查並核准', hint: '先檢查改過的句子接不接得上，都沒問題就核准', onClick: approve, busy: pending === 'approve_script' }
+      : { label: flowIssues ? '仍要核准' : '核准腳本', hint: flowIssues ? `還有 ${flowIssues} 處前後句可能接不上` : '核准後交給教授製作', onClick: approve, busy: pending === 'approve_script' };
+  }
+  else if (['changes_requested', 'generate_failed'].includes(info.state)) primary = { label: '重新產生', onClick: generate, busy: pending === 'generate' };
   // 傳回影片這一步的動作在腳本下方的「傳回做好的影片」卡片裡（照順序：先看腳本、做影片，再傳回），標題列不放按鈕。
   else if (info.state === 'upload_failed' && asset?.upload?.retrySafe) primary = { label: '重試上傳', onClick: retry, busy: pending === 'retry' };
   else if (reviewStage) primary = { label: '核准上架', hint: '學生短片牆會看到', onClick: () => review('approved'), busy: pending === 'approve', disabled: !asset?.youtubeVideoId, reason: '影片還在上傳，完成後才能觀看' };
@@ -179,6 +214,11 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
     <div className={compact ? 'rc-dock' : 'rc-head-actions'} data-rc-actions>
       <div className="rc-actions">
         {primary && <PrimaryAction {...primary} />}
+        {info.state === 'generating' && (
+          <button type="button" className="rc-btn rc-btn-outline rc-btn-block" disabled={Boolean(pending)} onClick={cancel}>
+            {pending === 'cancel' ? '正在取消' : '取消'}
+          </button>
+        )}
         {reviewStage && (
           <button type="button" className="rc-btn rc-btn-outline rc-btn-block" disabled={Boolean(pending)}
             onClick={() => { setMode('reject'); setRejectCodes(new Set()); setRejectNote(''); setNoteTouched(false); }}>
@@ -232,7 +272,6 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
     <button type="button" className="rc-tool-btn rc-tool-danger" disabled={Boolean(pending)} onClick={() => setDismissOpen(true)}><Ic n="ban" s={15} />不做這支</button>
   );
 
-  const options = version?.payload?.visualMetaphorOptions || [];
   const sidePanels = (
     <>
       {canRevise && !(version?.payload?.shots || []).length && (
@@ -249,6 +288,9 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
 
   const showAsset = reviewStage || info.state === 'published' || info.state === 'approved_waiting_upload';
   const shots = version?.payload?.shots || [];
+  const { totalSeconds } = arrangeShots(shots);
+  // 只有確認腳本這一步能逐句改；核准後要先撤回核准。
+  const editable = shots.length > 0 && ['to_approve', 'changes_requested'].includes(info.state);
   return (
     <>
       <div className="rc-col rc-main">
@@ -262,7 +304,13 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
           {!compact && actionBlock}
         </section>
 
-        {BUSY_TEXT[info.state] && <StatusCard title={BUSY_TEXT[info.state]}><p>{info.state === 'approved_waiting_upload' ? '傳完會自動上架' : '可以審閱時會通知你'}</p></StatusCard>}
+        {BUSY_TEXT[info.state] && <StatusCard title={BUSY_TEXT[info.state]}><p>{{ approved_waiting_upload: '傳完會自動上架', generating: '完成後畫面會自動更新' }[info.state] || '可以審閱時會通知你'}</p></StatusCard>}
+        {info.state === 'generate_failed' && (
+          <section className="rc-panel" role="alert">
+            <StateChip tone="error">產生失敗</StateChip>
+            <p className="rc-mt-s">{recutErrorText({ status: 409, code: script.generation?.errorCode })}</p>
+          </section>
+        )}
         {info.state === 'upload_failed' && (
           <section className="rc-panel" role="alert">
             <StateChip tone="error">上傳失敗</StateChip>
@@ -297,6 +345,7 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
               <div className="rc-script-tools">
                 <HelpTip label="怎麼做" title="數位分身短片怎麼做">
                   <ol className="rc-help-steps">
+                    <li>確認腳本沒問題後按「核准腳本」。</li>
                     <li>複製或下載腳本，用你電腦上的數位分身工具照著做。</li>
                     <li>不用自己加 AI 標示，傳回後系統會在右上角加上「AI 合成影像・經本人授權」。</li>
                     <li>下載的腳本最後有驗收清單，做完照著檢查。</li>
@@ -306,34 +355,20 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
                 <button type="button" className="rc-tool-btn" onClick={copy}><Ic n="copy" s={15} />複製腳本</button>
                 <button type="button" className="rc-tool-btn" onClick={download}><Ic n="download" s={15} />下載腳本</button>
                 {/* 重新產生與不做這支是少用的動作：跟腳本工具放在同一列，不另開一塊。 */}
-                {(canRevise || changeable) && <span className="rc-tools-sep" aria-hidden="true" />}
+                {(canRevise || changeable || canWithdraw) && <span className="rc-tools-sep" aria-hidden="true" />}
                 {canRevise && <button type="button" className="rc-tool-btn" disabled={Boolean(pending)} onClick={() => setMode('regenerate')}><Ic n="sync" s={15} />重新產生</button>}
+                {canWithdraw && <button type="button" className="rc-tool-btn" disabled={Boolean(pending)} onClick={() => setWithdrawOpen(true)}><Ic n="edit" s={15} />撤回核准</button>}
                 {changeable && switchButton}
                 {(canRevise || changeable) && dismissButton}
               </div>
             )}
-            {/* 畫面上的腳本與下載的腳本用同一個視覺隱喻，老師照畫面做也拿得到完整方向。 */}
-            {options.length > 0 && (
-              <div className="rc-concept">
-                <span>視覺隱喻</span>
-                {options.length > 1 && (scriptStage || uploadStage) ? (
-                  <select className="rc-select" aria-label="視覺隱喻" value={metaphor} onChange={(event) => setMetaphor(Number(event.target.value))}>
-                    {options.map((option, index) => <option key={option.label} value={index}>{option.label}</option>)}
-                  </select>
-                ) : <strong>{options[metaphor]?.label || options[0].label}</strong>}
-              </div>
+            {totalSeconds > 0 && (
+              <p className={totalSeconds < SHORT_TOTAL_WARN_SEC ? 'rc-line-error' : 'rc-hint'}>
+                約 {totalSeconds} 秒{totalSeconds < SHORT_TOTAL_WARN_SEC ? `，少於 ${SHORT_TOTAL_WARN_SEC} 秒可能講不完整` : ''}
+              </p>
             )}
-            <ol className="rc-script">
-              {shots.map((shot) => (
-                <li key={shot.shotNo} className="rc-line rc-line-shot" data-role="kept">
-                  <span className="rc-cut">{formatShotRange(shot.timeRange)}</span>
-                  <div className="rc-line-body">
-                    <p className="rc-line-text">{shot.narration}</p>
-                    {shot.subtitle && shot.subtitle !== shot.narration && <p className="rc-shot-sub"><span>字幕</span>{shot.subtitle}</p>}
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <AvatarShotList script={script} version={version} editable={editable} busy={Boolean(pending)}
+              onSaved={onChanged} onRewrite={(shot, note) => setRewriting({ shot, note })} />
           </section>
         )}
 
@@ -373,6 +408,24 @@ export default function AvatarWorkspace({ script, assets, onChanged, onReturnTop
       <ConfirmDialog open={dismissOpen} title="不做這支短片？" confirmLabel="不做了" danger busy={pending === 'dismiss'}
         onConfirm={dismiss} onClose={() => setDismissOpen(false)}>
         <p>之後可以在「不做了」恢復。</p>
+      </ConfirmDialog>
+      <SheetDialog open={Boolean(rewriting)} title={rewriting ? `AI 重寫第 ${rewriting.shot.shotNo} 句` : ''} onClose={() => setRewriting(null)}
+        action={rewriting && <PrimaryAction label="重寫這一句" onClick={rewrite} busy={pending === 'rewrite'} />}>
+        {rewriting && (
+          <>
+            <p className="rc-line-text">{rewriting.shot.narration}</p>
+            <label className="rc-field">
+              <span className="rc-field-label">想怎麼改（選填）</span>
+              <textarea className="rc-textarea" value={rewriting.note} maxLength={300}
+                onChange={(event) => setRewriting({ ...rewriting, note: event.target.value })} />
+            </label>
+            {error && pending === '' && <p className="rc-error" role="alert">{error}</p>}
+          </>
+        )}
+      </SheetDialog>
+      <ConfirmDialog open={withdrawOpen} title="撤回核准？" confirmLabel="撤回核准" busy={pending === 'withdraw'}
+        onConfirm={withdraw} onClose={() => setWithdrawOpen(false)}>
+        <p>教授可能已經開始製作，撤回後請通知他先停下。改好腳本要再核准一次。</p>
       </ConfirmDialog>
       <ConfirmDialog open={switchOpen} title="改用原片剪輯？" confirmLabel="改用原片剪輯" busy={pending === 'switchMode'}
         onConfirm={switchToRecut} onClose={() => setSwitchOpen(false)}>

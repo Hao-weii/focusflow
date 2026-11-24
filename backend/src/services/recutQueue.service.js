@@ -249,7 +249,7 @@ function createRecutQueue({ getSetting = defaultGetSetting, captureSettings = ()
     await beforeEnqueue({ script, requestedBy, type, input });
     const steps = pipelines.get(type);
     if (!steps) throw new AppError('Recut steps are not registered yet.', 503, 'RECUT_STEPS_NOT_CONFIGURED');
-    if ((script.productionMode || 'avatar') !== 'recut' || script.recut?.activeTaskId) {
+    if (script.productionMode !== 'recut' || script.recut?.activeTaskId) {
       throw new AppError('Choose recut and finish the active task before starting.', 409, 'RECUT_STATE_INVALID');
     }
     const key = type === T.GENERATE ? 'recut.initialCallLimit' : 'recut.modificationCallLimit';

@@ -2,6 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const AppError = require('../utils/appError');
 const { sendSuccess } = require('../utils/apiResponse');
 const shortScriptService = require('../services/shortScript.service');
+const shortScriptEditService = require('../services/shortScriptEdit.service');
 const shortAssetPublishService = require('../services/shortAssetPublish.service');
 const { listTopicCandidates } = require('../services/shortScriptTopic.service');
 const { assertObjectId } = require('../utils/objectId');
@@ -22,13 +23,14 @@ const createScript = asyncHandler(async (req, res) => {
   });
 });
 
+// 數位分身在背景產生腳本（與原片剪輯對齊）：立刻回 202，進度看腳本的 generation 欄位。
 const generateVersion = asyncHandler(async (req, res) => {
-  const script = await shortScriptService.generateScriptVersion({
+  const script = await shortScriptService.startScriptGeneration({
     user: req.user,
     scriptId: req.params.scriptId,
   });
 
-  return sendSuccess(res, { message: 'Short script generated.', data: script });
+  return sendSuccess(res, { statusCode: 202, message: 'Short script generation started.', data: script });
 });
 
 const reviewScript = asyncHandler(async (req, res) => {
@@ -46,6 +48,40 @@ const reviewScript = asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, { message: 'Short script reviewed.', data: script });
+});
+
+const cancelGeneration = asyncHandler(async (req, res) => {
+  const script = await shortScriptService.cancelScriptGeneration({ user: req.user, scriptId: req.params.scriptId });
+  return sendSuccess(res, { message: 'Short script generation cancelled.', data: script });
+});
+
+// 數位分身逐句改稿：手動改字或移除／加回、請 AI 重寫一句、改完檢查銜接。
+const editShot = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const script = await shortScriptEditService.editShot({
+    user: req.user,
+    scriptId: req.params.scriptId,
+    shotNo: req.params.shotNo,
+    narration: body.narration,
+    subtitle: body.subtitle,
+    removed: body.removed,
+  });
+  return sendSuccess(res, { message: 'Short script line updated.', data: script });
+});
+
+const rewriteShot = asyncHandler(async (req, res) => {
+  const script = await shortScriptEditService.rewriteShot({
+    user: req.user,
+    scriptId: req.params.scriptId,
+    shotNo: req.params.shotNo,
+    note: req.body?.note,
+  });
+  return sendSuccess(res, { message: 'Short script line rewritten.', data: script });
+});
+
+const checkFlow = asyncHandler(async (req, res) => {
+  const script = await shortScriptEditService.checkFlow({ user: req.user, scriptId: req.params.scriptId });
+  return sendSuccess(res, { message: 'Short script flow checked.', data: script });
 });
 
 const getScript = asyncHandler(async (req, res) => {
@@ -136,7 +172,11 @@ module.exports = {
   uploadAsset,
   createScript,
   generateVersion,
+  cancelGeneration,
   reviewScript,
+  editShot,
+  rewriteShot,
+  checkFlow,
   getScript,
   listScripts,
   listCandidates,

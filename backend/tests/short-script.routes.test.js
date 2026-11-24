@@ -18,6 +18,16 @@ const originalFetch = global.fetch;
 const originalApiKey = env.geminiApiKey;
 const originalFlag = env.shortScriptAutomationEnabled;
 
+// 數位分身在背景產生腳本：等到不再是 running 為止（最多約 5 秒）。
+async function waitForGenerated(url, token, scriptId) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const fetched = await jsonRequest(url, `/api/v1/short-scripts/${scriptId}`, { token });
+    if (fetched.body.data?.generation?.state !== 'running') return fetched.body.data;
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  throw new Error('Script generation did not finish.');
+}
+
 let server;
 let baseUrl;
 
@@ -195,7 +205,7 @@ describe('short script routes', () => {
 
     await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`, {
       method: 'POST',
-      token,
+      token, body: { productionMode: 'avatar' },
     });
 
     const response = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts`, {
@@ -224,7 +234,7 @@ describe('short script routes', () => {
     const ownerToken = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`, {
       method: 'POST',
-      token: ownerToken,
+      token: ownerToken, body: { productionMode: 'avatar' },
     });
 
     const otherToken = await loginAs(baseUrl, 'teacher2@focusflow.local', 'Teacher123!');
@@ -236,6 +246,17 @@ describe('short script routes', () => {
 
     assert.equal(response.status, 403);
     assert.equal(response.body.error.code, 'COURSE_MANAGE_DENIED');
+  });
+
+  it('建立腳本時沒指定產片方式回 VALIDATION_ERROR，不再預設數位分身', async () => {
+    seedTopicAndSegments();
+    const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
+
+    const response = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`, { method: 'POST', token, body: {} });
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(store.shortScripts.length, 0);
   });
 
   it('建立腳本時可指定 topicKey，做教師選的那一題', async () => {
@@ -252,7 +273,7 @@ describe('short script routes', () => {
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`, {
       method: 'POST',
       token,
-      body: { topicKey: picked.topicKey },
+      body: { topicKey: picked.topicKey, productionMode: 'avatar' },
     });
 
     assert.equal(created.status, 201);
@@ -267,7 +288,7 @@ describe('short script routes', () => {
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`, {
       method: 'POST',
       token,
-      body: { topicKey: '不存在的主題' },
+      body: { topicKey: '不存在的主題', productionMode: 'avatar' },
     });
 
     assert.equal(created.status, 422);
@@ -320,7 +341,7 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
 
     const response = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
 
     assert.equal(response.status, 201);
@@ -332,7 +353,7 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
 
     const response = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
 
     assert.equal(response.status, 422);
@@ -345,7 +366,7 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
 
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
     const scriptId = created.body.data._id;
 
@@ -353,8 +374,11 @@ describe('short script routes', () => {
       method: 'POST',
       token,
     });
-    assert.equal(generated.status, 200);
-    assert.equal(generated.body.data.status, 'generated');
+    assert.equal(generated.status, 202);
+    assert.equal(generated.body.data.generation.state, 'running');
+    const done = await waitForGenerated(baseUrl, token, scriptId);
+    assert.equal(done.status, 'generated');
+    assert.equal(done.generation.state, null);
 
     // approved 只能由影片上架成功產生（2026-09-09），這裡以退回驗證審核路由。
     const reviewed = await jsonRequest(baseUrl, `/api/v1/short-scripts/${scriptId}/review`, {
@@ -377,10 +401,11 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
 
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
     const scriptId = created.body.data._id;
     await jsonRequest(baseUrl, `/api/v1/short-scripts/${scriptId}/generate`, { method: 'POST', token });
+    await waitForGenerated(baseUrl, token, scriptId);
 
     const response = await jsonRequest(baseUrl, `/api/v1/short-scripts/${scriptId}/review`, {
       method: 'POST',
@@ -397,7 +422,7 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
 
     const created = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
 
     const response = await jsonRequest(baseUrl, `/api/v1/short-scripts/${created.body.data._id}/review`,
@@ -431,7 +456,7 @@ describe('short script routes', () => {
     const token = await loginAs(baseUrl, 'teacher2@focusflow.local', 'Teacher123!');
 
     const response = await jsonRequest(baseUrl, `/api/v1/courses/${ids.teacherCourse}/short-scripts/auto`,
-      { method: 'POST', token },
+      { method: 'POST', token, body: { productionMode: 'avatar' } },
     );
 
     assert.equal(response.status, 403);

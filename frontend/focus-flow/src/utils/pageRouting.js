@@ -5,7 +5,9 @@ import { isValidSubPage, pagePaths } from '../components/navigationConfig.js';
 // 讓重新整理停在原頁、瀏覽器「上一頁」可以返回前一個畫面。
 // nginx 的 try_files 與 Vite dev server 都會把未知路徑交給 index.html。
 
-const subByPath = Object.fromEntries(Object.entries(pagePaths).map(([sub, path]) => [path, sub]));
+// 舊的短影片腳本、上傳短片、短影片審核三頁已移除（2026-11-23）；書籤或舊通知的網址改到短影片管理。
+const LEGACY_PATHS = { 'short-scripts': 'shortManage', 'short-uploads': 'shortManage', 'short-reviews': 'shortManage' };
+const subByPath = { ...LEGACY_PATHS, ...Object.fromEntries(Object.entries(pagePaths).map(([sub, path]) => [path, sub])) };
 
 function normalizePath(pathname) {
   const trimmed = String(pathname || '/').replace(/\/+$/, '');

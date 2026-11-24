@@ -3,8 +3,9 @@ import '../styles/recut.css';
 import * as api from '../services/recut.js';
 import { createScript as createAvatarScript, generateVersion, listAssets } from '../services/shortScript.js';
 import {
-  MAX_BATCH, SHORT_GROUPS, batchRoom, consentNeeds, isReturnedTopic, needsAnyConsent, recallLastScript, recutErrorText, rememberLastScript, scriptQuestion, sortManageItems, toManageItem,
+  SHORT_GROUPS, batchRoom, consentNeeds, isReturnedTopic, needsAnyConsent, needsListRefresh, recallLastScript, recutErrorText, rememberLastScript, scriptQuestion, sortManageItems, toManageItem,
 } from '../services/recutFlow.js';
+import useVisiblePolling from '../hooks/useVisiblePolling';
 import {
   OPEN_SCRIPT_EVENT, consumePendingScriptOpen, isScriptTargetForPage, pickInitialCourseId, recallShortScriptCourse, rememberShortScriptCourse,
 } from '../utils/scriptDeepLink.js';
@@ -20,6 +21,8 @@ const NEW_SHORT = '__new__';
 const MANAGE_PAGE = 'shortManage';
 // 選題先列提問人數最多的幾題，其餘收進「更多題目」。
 const TOP_TOPICS = 8;
+// 左欄有短片在產生或製作時，多久重新讀取一次清單。
+const LIST_REFRESH_MS = 10000;
 
 // 短影片製作：左欄這門課的短片（依等你處理／處理中／已上架分組摺疊），右邊是這一支的工作區。
 // recut 與數位分身都在這裡做，選題時一起選產片方式（UX-24）；版面與摺疊規則見 UX-25。
@@ -134,6 +137,8 @@ export default function TeacherShortStudio({ onNav }) {
   const selected = scripts.find((s) => String(s._id) === selectedId) || null;
   const nextMine = rows.find((row) => row.scriptId !== selectedId && row.bucket === 'mine');
   const reload = useCallback(() => loadScripts(courseId), [loadScripts, courseId]);
+  // 沒打開的那幾支也會自己更新（例如同一批開始的其他短片產生完）；分頁在背景時暫停。
+  useVisiblePolling(() => { reload().catch(() => {}); }, LIST_REFRESH_MS, Boolean(courseId) && needsListRefresh(rows));
 
   const onStateChange = useCallback((id, recut) => {
     setScripts((prev) => prev.map((s) => (String(s._id) === id ? { ...s, recut } : s)));
@@ -197,9 +202,9 @@ export default function TeacherShortStudio({ onNav }) {
     return undefined;
   }, [picking, candidates, courseId]);
 
-  // 後端同樣限制同一門課最多 5 支 recut 同時產生講稿；已在產生中的也算進去。
-  const room = mode === 'recut' ? batchRoom(scripts) : MAX_BATCH;
-  const changeMode = (next) => { setMode(next); setChosen((prev) => prev.slice(0, next === 'recut' ? batchRoom(scripts) : MAX_BATCH)); };
+  // 同一門課的原片剪輯與數位分身合計最多 5 支同時產生（後端也會擋）；已在產生中的也算進去。
+  const room = batchRoom(scripts);
+  const changeMode = (next) => setMode(next);
   const toggleTopic = (topicKey) => setChosen((prev) => (prev.includes(topicKey)
     ? prev.filter((key) => key !== topicKey)
     : prev.length >= room ? prev : [...prev, topicKey]));

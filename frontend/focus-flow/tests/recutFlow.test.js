@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
-  batchRoom, canChangeShort, buildScriptLines, formatShotRange, describeShort, formatAgo, sourceLabel, withCutMarks, consentNeeds, isFixedRenderFailure, renderFailureText, describeScript, durationStatus, isBusyState, playbackTimeline, recallLastScript,
-  isReturnedTopic, recutErrorText, recutTaskFailureText, rejectScope, rememberLastScript, rowStatusText, sentenceAt, sortManageItems, toManageItem,
+  AVATAR_STEPS, STEPS, batchRoom, canChangeShort, buildScriptLines, formatShotRange, describeShort, formatAgo, sourceLabel, withCutMarks, consentNeeds, isFixedRenderFailure, renderFailureText, describeScript, durationStatus, isBusyState, playbackTimeline, recallLastScript,
+  isReturnedTopic, needsListRefresh, recutErrorText, recutTaskFailureText, rejectScope, rememberLastScript, rowStatusText, sentenceAt, sortManageItems, toManageItem,
 } from '../src/services/recutFlow.js';
 import * as api from '../src/services/recut.js';
 import { isValidSubPage } from '../src/components/navigationConfig.js';
@@ -47,9 +47,24 @@ describe('recut 狀態對應的步驟與待辦', () => {
     assert.equal(canChangeShort(describeScript({ status: 'dismissed', recut: { state: 'idle' } })), false);
   });
 
-  it('數位分身依成品狀態對應步驟：沒影片待上傳、待審核等你確認、不做了不列入待辦', () => {
+  it('數位分身和原片剪輯同樣三步：確認腳本、製作短片、確認成品', () => {
+    assert.deepEqual(AVATAR_STEPS, ['確認腳本', '製作短片', '確認成品']);
+    assert.equal(AVATAR_STEPS.length, STEPS.length);
+  });
+
+  it('數位分身產生腳本後等你核准；核准後列在處理中等教授製作，不能換方式或不做', () => {
     const avatar = (status) => ({ _id: 's1', productionMode: 'avatar', status });
-    assert.equal(describeShort(avatar('generated'), []).label, '待傳回影片');
+    const toApprove = describeShort(avatar('generated'), []);
+    assert.equal(toApprove.step, 0); assert.equal(toApprove.bucket, 'mine'); assert.equal(toApprove.action, '確認腳本');
+    const toFilm = describeShort(avatar('script_approved'), []);
+    assert.equal(toFilm.step, 1); assert.equal(toFilm.bucket, 'waiting'); assert.equal(toFilm.label, '等教授製作');
+    assert.equal(canChangeShort(toFilm), false);
+    const rejected = describeShort(avatar('script_approved'), [{ id: 'a1', sourceScriptId: 's1', status: 'draft', reviewStatus: 'rejected', upload: { status: 'uploaded' } }]);
+    assert.equal(rejected.step, 1); assert.equal(rejected.bucket, 'mine'); assert.equal(rejected.action, '重新傳回影片');
+  });
+
+  it('數位分身依成品狀態對應步驟：待審核等你確認、不做了不列入待辦', () => {
+    const avatar = (status) => ({ _id: 's1', productionMode: 'avatar', status });
     assert.equal(describeShort(avatar('generated'), [{ id: 'a1', sourceScriptId: 's1', status: 'draft', reviewStatus: 'pending', upload: { status: 'uploaded' } }]).bucket, 'mine');
     assert.equal(describeShort(avatar('dismissed'), []).bucket, 'closed');
     assert.equal(describeShort(avatar('dismissed'), []).action, '恢復');
@@ -57,9 +72,31 @@ describe('recut 狀態對應的步驟與待辦', () => {
   });
 
   it('這門課還能開始的支數扣掉已在產生講稿中的', () => {
-    const busy = (state) => ({ recut: { state } });
+    const busy = (state) => ({ productionMode: 'recut', recut: { state } });
     assert.equal(batchRoom([busy('queued'), busy('generating'), busy('updating'), busy('script_review')]), 3);
     assert.equal(batchRoom(Array.from({ length: 6 }, () => busy('generating'))), 0);
+  });
+
+  it('製作頁左欄只在幾分鐘內會自己變的狀態時定時更新', () => {
+    assert.equal(needsListRefresh([{ state: 'generating' }]), true);
+    assert.equal(needsListRefresh([{ state: 'rendering' }, { state: 'published' }]), true);
+    assert.equal(needsListRefresh([{ state: 'uploading' }]), true);
+    // 等教授製作、等待補傳、等你處理都可能很久，不一直讀取。
+    assert.equal(needsListRefresh([{ state: 'to_film' }, { state: 'upload_waiting' }, { state: 'script_review' }]), false);
+    assert.equal(needsListRefresh([]), false);
+  });
+
+  it('數位分身在背景產生腳本也算在同一批的上限裡', () => {
+    const avatar = (state) => ({ productionMode: 'avatar', generation: { state } });
+    assert.equal(batchRoom([avatar('running'), avatar('failed'), avatar(null), { productionMode: 'recut', recut: { state: 'generating' } }]), 3);
+  });
+
+  it('數位分身產生中列在處理中；產生失敗回到等你處理、動作是重新產生', () => {
+    const running = describeShort({ _id: 's1', status: 'evidence_ready', generation: { state: 'running' } }, []);
+    assert.equal(running.bucket, 'waiting'); assert.equal(running.state, 'generating');
+    const failed = describeShort({ _id: 's1', status: 'evidence_ready', generation: { state: 'failed' } }, []);
+    assert.equal(failed.bucket, 'mine'); assert.equal(failed.action, '重新產生');
+    assert.equal(describeShort({ _id: 's1', status: 'dismissed', generation: { state: 'failed' } }, []).bucket, 'closed');
   });
 
   it('管理清單把等你處理排在最前，同組新的在前', () => {
@@ -210,8 +247,9 @@ describe('時長、退回與錯誤文案', () => {
 });
 
 describe('導覽與通知', () => {
-  it('側欄改為短影片製作與管理，數位分身舊頁仍可進入', () => {
-    for (const sub of ['shortStudio', 'shortManage', 'shortScripts', 'shortUploads', 'reviewShorts']) assert.equal(isValidSubPage('teacher', sub), true, sub);
+  it('側欄只有短影片製作與管理，舊的腳本、上傳、審核三頁已移除', () => {
+    for (const sub of ['shortStudio', 'shortManage']) assert.equal(isValidSubPage('teacher', sub), true, sub);
+    for (const sub of ['shortScripts', 'shortUploads', 'reviewShorts']) assert.equal(isValidSubPage('teacher', sub), false, sub);
   });
 
   it('recut 完成通知打開短影片製作', () => {

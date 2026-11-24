@@ -53,6 +53,13 @@ const versionSchema = new mongoose.Schema(
     // 兩者都寫進 feedback，但來源不同：診斷生成品質時必須分得出來，
     // 否則會把「影片做出來才發現的問題」誤算成腳本階段就該攔下的問題。
     rejectedAsAsset: { type: Boolean, default: false },
+    // 老師逐句改過這一版（手動改字、移除或請 AI 重寫單句）；每句改前的原文存在 payload.shots[n].original。
+    edited: { type: Boolean, default: false },
+    // 改稿後的銜接檢查：{ checkedAt, issues: [{ shotNo, message }] }；再改一次就清空。
+    flowCheck: { type: mongoose.Schema.Types.Mixed, default: null },
+    // 數位分身老師核准這一版腳本的人與時間；撤回核准時清空。
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    approvedAt: { type: Date, default: null },
   },
   { _id: false },
 );
@@ -75,7 +82,8 @@ const shortScriptSchema = new mongoose.Schema(
     evidence: { type: [evidenceSchema], default: [] },
     evidenceFrozenAt: { type: Date, default: null },
     versions: { type: [versionSchema], default: [] },
-    productionMode: { type: String, enum: Object.values(PRODUCTION_MODES), default: PRODUCTION_MODES.AVATAR },
+    // 建立時一定要指定產片方式（2026-11-23 起不再預設 avatar）；Shared Atlas 上沒有這個欄位的舊腳本已補成 avatar。
+    productionMode: { type: String, enum: Object.values(PRODUCTION_MODES), required: true },
     // Short database mutations only; media/model work never holds this lease.
     recutMutationLock: {
       token: { type: String, default: null, select: false },
@@ -100,6 +108,19 @@ const shortScriptSchema = new mongoose.Schema(
     dismissReason: { type: String, default: null, trim: true },
     // 收起前的狀態，恢復時回到這裡（UX-26）。
     statusBeforeDismiss: { type: String, default: null },
+    // 數位分身在背景產生腳本的進度（2026-11-23 與原片剪輯對齊）。running 時不能改稿或收起；
+    // failed 記下原因，老師按重新產生再試。後端重啟時 running 的會改成 failed（interrupted）。
+    generation: {
+      state: { type: String, enum: [null, 'running', 'failed'], default: null },
+      // 每次背景產生的識別碼：取消後再開始新的一次時，舊的那次晚到的結果不會寫進來。
+      runId: { type: String, default: null },
+      startedAt: { type: Date, default: null },
+      finishedAt: { type: Date, default: null },
+      errorCode: { type: String, default: null },
+      errorMessage: { type: String, default: null },
+    },
+    // 數位分身這支短片已呼叫 Gemini 的次數（產生、請 AI 重寫、修改後重新檢查），上限 SHORT_SCRIPT_MAX_CALLS。
+    geminiCallCount: { type: Number, default: 0, min: 0 },
     returnedToPicker: { type: Boolean, default: false },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

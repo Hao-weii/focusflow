@@ -223,8 +223,9 @@ module.exports = {
   // 引用驗證失敗的重試次數（規格書 DR-07）：重試 2 次＝最多生成 3 次。
   // 仍失敗時保留最後一次原始輸出，否則無法診斷是 prompt 問題還是證據問題。
   shortScriptGenerationRetryLimit: Number(process.env.SHORT_SCRIPT_GENERATION_RETRY_LIMIT ?? 2),
-  // 數位分身每支短片最多產生幾版腳本（2026-11-21）。每版最多呼叫 Gemini 3 次，10 版約等於原片剪輯一次產生的 30 次上限。
-  shortScriptMaxVersions: Number(process.env.SHORT_SCRIPT_MAX_VERSIONS) || 10,
+  // 數位分身每支短片合計最多呼叫 Gemini 幾次（2026-11-23 取代「最多 10 版」，與原片剪輯初次產生的 30 次相當）。
+  // 產生、請 AI 重寫與修改後的重新檢查都算；老師手動改字不算。
+  shortScriptMaxCalls: Number(process.env.SHORT_SCRIPT_MAX_CALLS) || 30,
   // 數位分身成品上傳 YouTube 前由系統壓上 AI 揭露標示（UX-28）；字型未設定時依序找 Noto Sans TC 字型檔，最後交給 fontconfig 找 Noto Sans CJK TC Medium。
   shortAssetAiLabelEnabled: parseBoolean(process.env.SHORT_ASSET_AI_LABEL_ENABLED, true, 'SHORT_ASSET_AI_LABEL_ENABLED'),
   shortAssetAiLabelFont: process.env.SHORT_ASSET_AI_LABEL_FONT || '',

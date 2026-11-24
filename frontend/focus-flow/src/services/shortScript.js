@@ -34,12 +34,13 @@ export async function listScripts(courseId) {
   return response.data || [];
 }
 
-// topicKey 省略時後端照 DR-12 的排序自動選；帶了就只評估那一題。
+// 建立數位分身短片。topicKey 省略時後端照 DR-12 的排序自動選；帶了就只評估那一題。
+// productionMode 後端必填（2026-11-23 起不再預設），原片剪輯走 recut.js 的 createRecutScript。
 export async function createScript(courseId, topicKey = null) {
   const response = await apiFetch(`/courses/${encodeURIComponent(courseId)}/short-scripts/auto`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(topicKey ? { topicKey } : {}),
+    body: JSON.stringify({ productionMode: 'avatar', ...(topicKey ? { topicKey } : {}) }),
   });
   return response.data;
 }
@@ -56,6 +57,14 @@ export async function generateVersion(scriptId) {
   return response.data;
 }
 
+// 取消背景產生腳本：回到原本的步驟，晚到的結果不寫入。
+export async function cancelGeneration(scriptId) {
+  const response = await apiFetch(`/short-scripts/${encodeURIComponent(scriptId)}/generate/cancel`, {
+    method: 'POST',
+  });
+  return response.data;
+}
+
 export async function reviewScript(scriptId, { decision, feedback, feedbackType }) {
   const body = { decision };
   if (feedback) body.feedback = feedback;
@@ -67,6 +76,30 @@ export async function reviewScript(scriptId, { decision, feedback, feedbackType 
     body: JSON.stringify(body),
   });
   return response.data;
+}
+
+// ── 數位分身逐句改稿 ──────────────────────────────────────────────
+// 手動改字與移除／加回不算 AI 額度；請 AI 重寫一句、改完檢查銜接各算一次。
+
+async function postJson(path, method, body) {
+  const response = await apiFetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return response.data;
+}
+
+export function editShot(scriptId, shotNo, patch) {
+  return postJson(`/short-scripts/${encodeURIComponent(scriptId)}/shots/${encodeURIComponent(shotNo)}`, 'PATCH', patch);
+}
+
+export function rewriteShot(scriptId, shotNo, note = '') {
+  return postJson(`/short-scripts/${encodeURIComponent(scriptId)}/shots/${encodeURIComponent(shotNo)}/rewrite`, 'POST', note ? { note } : {});
+}
+
+export function checkFlow(scriptId) {
+  return postJson(`/short-scripts/${encodeURIComponent(scriptId)}/flow-check`, 'POST');
 }
 
 // ── 成品（ShortAsset）─────────────────────────────────────────────
@@ -141,6 +174,7 @@ export async function retryAssetUpload(assetId) {
 export const STATUS_LABELS = {
   evidence_ready: '證據已凍結，待生成',
   generated: '已生成',
+  script_approved: '腳本已核准',
   changes_requested: '已退回，待重新生成',
   // approved 只有一種來源：這份腳本的影片已成功上架 YouTube，人工按不出來。
   approved: '已上架',

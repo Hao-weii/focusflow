@@ -10,7 +10,8 @@ export const MANAGE_REFRESH_MS = 20000;
 import { deriveDisplayStatus } from './shortScriptStatus.js';
 
 export const STEPS = ['確認講稿', '製作短片', '確認成品'];
-export const AVATAR_STEPS = ['產生腳本', '做影片並傳回', '確認成品'];
+// 數位分身與原片剪輯同樣三步：確認稿（核准）→ 製作短片 → 確認成品；製作由教授在自己電腦完成後傳回。
+export const AVATAR_STEPS = ['確認腳本', '製作短片', '確認成品'];
 
 // bucket：mine＝等你處理、waiting＝處理中、done＝已上架。
 const STATE_INFO = {
@@ -39,9 +40,11 @@ export function isReturnedTopic(script) {
   return script.status === 'dismissed' && script.returnedToPicker === true;
 }
 
-// 這門課還能再開始幾支：上限扣掉已在排隊或產生講稿中的。
+// 這門課還能再開始幾支：上限扣掉已在排隊或產生講稿中的（原片剪輯與數位分身共用，後端也會擋）。
 export function batchRoom(scripts = []) {
-  const busy = scripts.filter((s) => ['queued', 'generating'].includes(s?.recut?.state)).length;
+  const busy = scripts.filter((s) => (s?.productionMode === 'recut'
+    ? ['queued', 'generating'].includes(s?.recut?.state)
+    : s?.generation?.state === 'running')).length;
   return Math.max(0, MAX_BATCH - busy);
 }
 
@@ -102,13 +105,15 @@ export function rowStatusText(info) {
   return (info.bucket === 'mine' && info.action) || info.label;
 }
 
-// 數位分身：系統只產生腳本，教授在地端做好影片後傳回，再確認成品上架（UX-24）。
+// 數位分身：系統產生腳本，老師核准後交給教授在地端製作、傳回影片，再確認成品上架（UX-24、UX-28）。
 // 狀態沿用舊頁面的 deriveDisplayStatus，這裡只換成工作區的步驟與待辦分組。
+// 核准後等教授製作列在「處理中」，團隊從這裡知道要交哪一支；影片傳回前可撤回核准。
 const AVATAR_INFO = {
   to_generate: { step: 0, bucket: 'mine', label: '尚未產生腳本', action: '產生腳本' },
+  to_approve: { step: 0, bucket: 'mine', label: '確認腳本', action: '確認腳本' },
   changes_requested: { step: 0, bucket: 'mine', label: '需修改', action: '重新產生' },
-  to_film: { step: 1, bucket: 'mine', label: '待傳回影片', action: '傳回影片' },
-  asset_rejected: { step: 1, bucket: 'mine', label: '成品已退回', action: '重新上傳' },
+  to_film: { step: 1, bucket: 'waiting', label: '等教授製作' },
+  asset_rejected: { step: 1, bucket: 'mine', label: '成品已退回', action: '重新傳回影片' },
   upload_failed: { step: 1, bucket: 'mine', label: '上傳失敗', action: '重試' },
   upload_waiting: { step: 1, bucket: 'waiting', label: '等待上傳' },
   uploading: { step: 1, bucket: 'waiting', label: '傳送中' },
@@ -119,7 +124,17 @@ const AVATAR_INFO = {
   dismissed: { step: 3, bucket: 'closed', label: '不做了', action: '恢復' },
 };
 
+// 背景產生腳本中、或上一次產生失敗（還沒成功產生出新版本）時，優先顯示產生的進度，和原片剪輯一樣。
+const AVATAR_GENERATION_INFO = {
+  generating: { step: 0, bucket: 'waiting', label: '正在產生腳本' },
+  generate_failed: { step: 0, bucket: 'mine', label: '產生失敗', action: '重新產生' },
+};
+
 export function describeAvatar(script, assets = []) {
+  if (script?.status !== 'dismissed') {
+    if (script?.generation?.state === 'running') return { ...AVATAR_GENERATION_INFO.generating, state: 'generating' };
+    if (script?.generation?.state === 'failed') return { ...AVATAR_GENERATION_INFO.generate_failed, state: 'generate_failed' };
+  }
   const status = deriveDisplayStatus(script, assets);
   return { ...(AVATAR_INFO[status.key] || AVATAR_INFO.to_generate), state: status.key };
 }
@@ -127,6 +142,13 @@ export function describeAvatar(script, assets = []) {
 // 兩種產片方式共用的描述：清單、管理頁都用這個。
 export function describeShort(script, assets = []) {
   return isRecutScript(script) ? describeScript(script) : describeAvatar(script, assets);
+}
+
+// 製作頁左欄要不要定時重新讀取：只看幾分鐘內會自己變的狀態（產生講稿或腳本、套用修改、製作影片、
+// 影片傳送中）。「等教授製作」「等待補傳」這類可能等很久的不算，避免頁面開著就一直讀取。
+const SELF_UPDATING_STATES = new Set(['queued', 'generating', 'updating', 'render_queued', 'rendering', 'uploading']);
+export function needsListRefresh(rows = []) {
+  return rows.some((row) => SELF_UPDATING_STATES.has(row.state));
 }
 
 export function chipTone(info) {
@@ -292,7 +314,12 @@ export function rejectScope(codes = []) {
 const ERROR_TEXT = {
   RECUT_STATE_INVALID: '這支短片剛剛有更新，已重新載入。',
   SHORT_SCRIPT_STATE_INVALID: '這支短片的狀態剛剛改變，請重新整理後再試。',
-  SHORT_SCRIPT_VERSION_LIMIT_EXCEEDED: '這支短片的腳本已產生到上限，請用目前的腳本，或改用原片剪輯。',
+  SHORT_SCRIPT_CALL_LIMIT_EXCEEDED: '這支短片的 AI 次數已用完，請直接修改文字，或改用原片剪輯。',
+  SHORT_SCRIPT_GENERATION_FAILED: 'AI 產生腳本失敗，請稍後重新產生。',
+  SHORT_SCRIPT_GENERATION_INTERRUPTED: '系統重新啟動中斷了產生，請重新產生。',
+  SHORT_SCRIPT_CITATION_INVALID: 'AI 寫的腳本引用了原片沒有的內容，請重新產生。',
+  SHORT_SCRIPT_OUTPUT_INVALID: 'AI 的回覆沒通過檢查，請再試一次或直接修改文字。',
+  SHORT_SCRIPT_ARC_NOT_APPLICABLE: '原片裡沒有能形成反轉的段落，這題不適合數位分身，可以改用原片剪輯。',
   RECUT_BATCH_LIMIT_EXCEEDED: '這門課已有 5 支在產生講稿，完成後再開始。',
   RECUT_REVIEW_NOT_READY: '講稿還沒準備好。',
   RECUT_DURATION_INVALID: '總長需在 30～65 秒才能套用。',

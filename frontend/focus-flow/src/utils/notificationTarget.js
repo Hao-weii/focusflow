@@ -30,7 +30,6 @@ export function resolveNotificationTarget(notification = {}, role = '') {
 export function notificationTargetLabel(target) {
   if (!target) return '';
   if (target.sub === 'youtubeLifecycle') return '前往待處理 →';
-  if (target.sub === 'shortScripts') return '前往腳本 →';
   if (target.sub === 'shortStudio') return '前往短片 →';
   return '前往課程 →';
 }

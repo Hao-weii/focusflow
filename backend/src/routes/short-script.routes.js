@@ -47,7 +47,12 @@ router.post('/short-scripts/:scriptId/recut/approve-asset', guard, recutReview.a
 router.post('/short-scripts/:scriptId/recut/reject-asset', guard, recutReview.rejectAsset);
 router.post('/short-scripts/:scriptId/recut/review-time', guard, recutReview.recordTime);
 router.post('/short-scripts/:scriptId/generate', guard, controller.generateVersion);
+router.post('/short-scripts/:scriptId/generate/cancel', guard, controller.cancelGeneration);
 router.post('/short-scripts/:scriptId/review', guard, controller.reviewScript);
+// 數位分身逐句改稿（2026-11-23 與原片剪輯對齊）。
+router.patch('/short-scripts/:scriptId/shots/:shotNo', guard, controller.editShot);
+router.post('/short-scripts/:scriptId/shots/:shotNo/rewrite', guard, controller.rewriteShot);
+router.post('/short-scripts/:scriptId/flow-check', guard, controller.checkFlow);
 
 // 上架（施工單 WO-08）。教師上傳只建立 draft；實際上架由成品審核通過觸發（規格書 R-08）。
 // multer 必須排在 guard 之後，否則 feature flag 關閉或未授權時仍會先把檔案寫到磁碟。

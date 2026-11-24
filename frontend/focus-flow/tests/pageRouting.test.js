@@ -19,11 +19,17 @@ test('管理員入口使用 /admin 前綴', () => {
 });
 
 test('頁面代號可轉回網址，與 readRoute 互為反函數', () => {
-  assert.equal(buildPath('', 'app', 'shortScripts'), '/app/short-scripts');
+  assert.equal(buildPath('', 'app', 'shortManage'), '/app/short-manage');
   assert.equal(buildPath('', 'login'), '/login');
   assert.equal(buildPath('', 'landing'), '/');
   assert.equal(buildPath('/admin', 'app', 'stats'), '/admin/stats');
-  assert.deepEqual(readRoute('', buildPath('', 'app', 'reviewShorts')), { page: 'app', sub: 'reviewShorts' });
+  assert.deepEqual(readRoute('', buildPath('', 'app', 'shortStudio')), { page: 'app', sub: 'shortStudio' });
+});
+
+test('已移除的舊短影片頁網址改到短影片管理', () => {
+  for (const path of ['/app/short-scripts', '/app/short-uploads', '/app/short-reviews']) {
+    assert.deepEqual(readRoute('', path), { page: 'app', sub: 'shortManage' }, path);
+  }
 });
 
 test('網址中的頁面不屬於該身分時回到總覽', () => {

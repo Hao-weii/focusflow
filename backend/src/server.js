@@ -91,6 +91,8 @@ async function startServer({ recutRuntimeAdapters } = {}) {
   const renderRecoveryTimer = env.shortScriptAutomationEnabled ? setInterval(() => require('./services/recutWorker.service').recoverRenderJobs().catch((error) => console.error('[recut] render recovery failed', error.code)), 60000) : null;
   renderRecoveryTimer?.unref();
   if (env.shortScriptAutomationEnabled) require('./services/recutWorker.service').recoverRenderJobs().catch((error) => console.error('[recut] render startup recovery failed', error.code));
+  // 數位分身的背景產生在重啟時中斷：改成失敗讓老師重新產生，不自動重跑。
+  if (env.shortScriptAutomationEnabled) require('./services/shortScript.service').recoverInterruptedGenerations().catch((error) => console.error('[shortScript] generation recovery failed', error.code));
   startVideoBatchReconciliationScheduler();
   startYouTubeRemoteStateScheduler();
   // 非阻塞：讓 /health.runtime.youtubeUpload 從開機就有憑證狀態，不必等第一次上傳。

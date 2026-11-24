@@ -28,16 +28,22 @@ function assertNotClosed(script) {
   if (script.status === 'dismissed') throw new AppError('Restore this short before continuing.', 409, 'RECUT_STATE_INVALID');
 }
 async function setProductionMode({ user, scriptId, mode }) {
-  assertNotClosed(await loadForManage({ user, scriptId }));
+  const current = await loadForManage({ user, scriptId });
+  assertNotClosed(current);
+  // 數位分身正在背景產生腳本時不能換產片方式，和原片剪輯產生講稿中一樣（UX-26）。
+  if (current.generation?.state === 'running') throw new AppError('Wait for the script generation to finish.', 409, 'RECUT_STATE_INVALID');
   const script = await setProductionModeForScript({ scriptId, mode });
   return { scriptId: String(script._id), productionMode: productionMode(script), recut: recutSnapshot(script) };
 }
-// 一批最多 5 支：同一門課已有 5 支在排隊或產生講稿時，不再接受新的產生。
+// 一批最多 5 支：同一門課已有 5 支在排隊或產生講稿（含數位分身在背景產生腳本）時，不再接受新的產生。
 // 這是額度保護；兩個請求同時送出時可能都通過計數，前端一律依序送出。
 async function assertGenerationBatchLimit(script) {
   const generating = new Set([RECUT_STATES.QUEUED, RECUT_STATES.GENERATING]);
-  const active = (await ShortScript.find({ courseId: script.courseId, productionMode: 'recut' }).lean())
-    .filter((item) => String(item._id) !== String(script._id) && generating.has(item.recut?.state));
+  const active = (await ShortScript.find({ courseId: script.courseId }).lean())
+    .filter((item) => String(item._id) !== String(script._id))
+    .filter((item) => (item.productionMode === 'recut'
+      ? generating.has(item.recut?.state)
+      : item.generation?.state === 'running'));
   if (active.length >= RECUT_GENERATION_BATCH_LIMIT) {
     throw new AppError(`同一門課最多同時產生 ${RECUT_GENERATION_BATCH_LIMIT} 支短片的講稿，請等目前的完成後再開始。`,
       409, 'RECUT_BATCH_LIMIT_EXCEEDED');

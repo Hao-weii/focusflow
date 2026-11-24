@@ -118,11 +118,43 @@ describe('成品退回 → 腳本重生（規格書 DR-20）', () => {
     const script = addScript({ versionCount: 3 });
     const asset = await addAsset({ scriptId: script._id, versionNo: 2 });
 
-    await reject(asset._id, [{ code: 'subtitleIssue', note: '字幕太長' }]);
+    await reject(asset._id, [{ code: 'incomplete', note: '少講了前提' }]);
 
     const updated = await ShortScript.findById(script._id).lean();
     assert.equal(updated.versions[1].feedback !== null, true);
     assert.equal(updated.versions[2].feedback, null);
+  });
+
+  it('只有聲音、畫面、字幕問題時，已核准的腳本維持已核准，不寫回饋', async () => {
+    const script = addScript({ status: 'script_approved' });
+    const asset = await addAsset({ scriptId: script._id, versionNo: 2 });
+
+    await reject(asset._id, [{ code: 'subtitleIssue', note: '字幕太長' }, { code: 'audioIssue' }]);
+
+    const updated = await ShortScript.findById(script._id).lean();
+    assert.equal(updated.status, 'script_approved');
+    assert.equal(updated.versions[1].feedback, null);
+  });
+
+  it('核准腳本前就上傳的舊資料，因呈現問題退回時補成已核准', async () => {
+    const script = addScript({ status: 'generated' });
+    const asset = await addAsset({ scriptId: script._id, versionNo: 2 });
+
+    await reject(asset._id, [{ code: 'visualQuality' }]);
+
+    const updated = await ShortScript.findById(script._id).lean();
+    assert.equal(updated.status, 'script_approved');
+  });
+
+  it('已核准的腳本因內容退回時回到 changes_requested', async () => {
+    const script = addScript({ status: 'script_approved' });
+    const asset = await addAsset({ scriptId: script._id, versionNo: 2 });
+
+    await reject(asset._id, [{ code: 'audioIssue' }, { code: 'other', note: '舉例不對' }]);
+
+    const updated = await ShortScript.findById(script._id).lean();
+    assert.equal(updated.status, 'changes_requested');
+    assert.match(updated.versions[1].feedback, /舉例不對/);
   });
 
   it('成品通過時不改動腳本', async () => {

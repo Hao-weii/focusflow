@@ -8,7 +8,7 @@ const User = require('../models/user.model');
 const AppError = require('../utils/appError');
 const { recutTaskFailureText, recutRenderFailureText } = require('../utils/recutFailureText');
 const { assertObjectId } = require('../utils/objectId');
-const { NOTIFICATION_SOURCES, USER_ROLES } = require('../constants/enums');
+const { NOTIFICATION_SOURCES, USER_ROLES, SHORT_ASSET_CONTENT_REASON_CODES } = require('../constants/enums');
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -415,9 +415,12 @@ async function notifyShortAssetRejected({ asset, script, reasons = [] }) {
       title: truncate(`短影片未通過審核：${assetTitle}`, 120),
       content: truncate(
         // 原片剪輯與數位分身退回後的下一步不同，通知要和打開後的畫面一致。
+        // 數位分身與原片剪輯同一套範圍：內容類原因回到腳本重新核准，只有聲音、畫面、字幕問題時重新傳回影片。
         `不通過理由：${reasonText || '未提供'}。${asset.recutVersionId
           ? '打開這支短片，依原因修改講稿或重新製作。'
-          : '打開這支短片，改好影片後重新傳回。'}`,
+          : reasons.some((reason) => SHORT_ASSET_CONTENT_REASON_CODES.includes(reason.code))
+            ? '打開這支短片，修改腳本後重新核准。'
+            : '打開這支短片，改好影片後重新傳回。'}`,
         2000,
       ),
       urgent: false,

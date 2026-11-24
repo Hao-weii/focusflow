@@ -274,7 +274,8 @@ const SYSTEM_INSTRUCTION = [
   'Every shot has hookQuestion: the unanswered question the viewer is left with after this shot, which the next shot resolves. Traditional Chinese, under 15 characters.',
   'writingPlan answers four fixed planning questions: curiosity = what the viewer will want to know; delayedAnswer = which answer is deliberately withheld until shot 6; reversal = the biggest mid-video reversal, taken from the evidence; takeaway = the one sentence the viewer should remember, which shot 7 restates.',
   'stageMeanings states the concept each visual stage stands for. S1 appears in shot 2, S2 in shots 3-5 (the idea that gets overturned), S3 in shots 6-8 (the resolution).',
-  'Provide 2 to 3 distinct visual metaphor options. All options depict the SAME three stageMeanings and differ only in visual form. Each stage describes abstract light/shape motion only, never text or logos. Each option has a one-sentence rationale explaining why the imagery fits the core view.',
+  // 老師不選隱喻，直接用這一個（2026-11-23 決策 Q9-1）；欄位仍是陣列，與舊資料和下載腳本相容。
+  'Provide exactly 1 visual metaphor option in visualMetaphorOptions. It depicts the three stageMeanings. Each stage describes abstract light/shape motion only, never text or logos. Include a one-sentence rationale explaining why the imagery fits the core view.',
   'For shot 1 only, choose brollStage "S1", "S2" or "S3" as the opening image. brollNote (optional, any shot) describes only changes in brightness, position, count or arrangement, so it applies to every metaphor option.',
   'Return ONLY a JSON object, no markdown fences, with this shape:',
   '{"arcApplicable":boolean,"reversalBasedOn":string[],"globalSettings":{"coreEvent":string,"coreView":string,"audienceAssumption":string,"audienceTakeaway":string,"targetAudience":string},'
@@ -310,7 +311,8 @@ function parseJsonPayload(rawText) {
   }
 }
 
-async function callGemini(prompt) {
+// systemInstruction 預設是產生整份 8 拍腳本；逐句重寫與銜接檢查另給自己的指示（shortScriptEdit.service）。
+async function callGemini(prompt, { systemInstruction = SYSTEM_INSTRUCTION } = {}) {
   // fail-fast：provider 沒設定就直接錯，不得靜默 fallback 成模板輸出（規格書 7.2）。
   const key = env.geminiApiKey;
   if (!key) {
@@ -330,7 +332,7 @@ async function callGemini(prompt) {
         'x-goog-api-key': key,
       },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+        systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json' },
       }),
@@ -408,7 +410,9 @@ function normalizePayload(payload) {
     globalSettings: payload?.globalSettings || null,
     writingPlan: pickTrimmed(payload?.writingPlan, WRITING_PLAN_KEYS),
     stageMeanings: pickTrimmed(payload?.stageMeanings, STAGE_KEYS),
+    // 模型多給的選項不保留：老師不選，固定用第一個。
     visualMetaphorOptions: (Array.isArray(payload?.visualMetaphorOptions) ? payload.visualMetaphorOptions : [])
+      .slice(0, 1)
       .map((option) => pickTrimmed(option, ['label', ...STAGE_KEYS, 'rationale'])),
     // 角色、時間、剪輯節奏、素材都依位置寫入（BEAT_PLAN），模型給的一律不採用。
     shots: (Array.isArray(payload?.shots) ? payload.shots : []).map((shot, index) => {
@@ -439,13 +443,14 @@ function normalizePayload(payload) {
  *
  * @returns {Promise<{payload: object, attempts: number, rawOutput: string}>}
  */
-async function generateScript({ topic, evidence, usedMetaphors = [], feedback = null } = {}) {
+async function generateScript({ topic, evidence, usedMetaphors = [], feedback = null, attemptLimit = null, onCall = null } = {}) {
   if (!Array.isArray(evidence) || !evidence.length) {
     throw new AppError('Evidence is required to generate a script.', 422, 'SHORT_SCRIPT_EVIDENCE_EMPTY');
   }
 
   const basePrompt = buildScriptPrompt({ topic, evidence, usedMetaphors });
-  const maxAttempts = env.shortScriptGenerationRetryLimit + 1;
+  // attemptLimit：這支短片剩下的 Gemini 額度比重試上限少時，只呼叫到額度用完為止。
+  const maxAttempts = Math.max(1, Math.min(env.shortScriptGenerationRetryLimit + 1, attemptLimit ?? Infinity));
 
   let lastRaw = '';
   let lastErrors = [];
@@ -459,6 +464,8 @@ async function generateScript({ topic, evidence, usedMetaphors = [], feedback = 
         : '',
     ].join('');
 
+    // 先記一次用量再呼叫：就算呼叫失敗或之後驗證不過，這次也已經算進額度。
+    if (onCall) await onCall();
     lastRaw = await callGemini(prompt);
 
     // 解析失敗也要重試：模型偶爾會輸出截斷或多餘文字的 JSON，這跟捏造引用一樣
@@ -521,6 +528,8 @@ async function generateScript({ topic, evidence, usedMetaphors = [], feedback = 
 
 module.exports = {
   generateScript,
+  callGemini,
+  buildEvidenceBlock,
   validateCitations,
   validateReversal,
   validateTemplateFields,

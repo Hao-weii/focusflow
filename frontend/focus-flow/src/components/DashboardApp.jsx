@@ -13,9 +13,6 @@ import StudentShortsWall, { ShortsChannelLink } from '../pages/StudentShortsWall
 const TeacherDashboard = lazy(() => import('../pages/TeacherDashboard'));
 const TeacherCourses = lazy(() => import('../pages/TeacherCourses'));
 const TeacherUpload = lazy(() => import('../pages/TeacherUpload'));
-const TeacherVideoReview = lazy(() => import('../pages/TeacherVideoReview'));
-const TeacherShortScripts = lazy(() => import('../pages/TeacherShortScripts'));
-const TeacherShortUploads = lazy(() => import('../pages/TeacherShortUploads'));
 const TeacherShortStudio = lazy(() => import('../pages/TeacherShortStudio'));
 const TeacherShortManage = lazy(() => import('../pages/TeacherShortManage'));
 const AdminOverview = lazy(() => import('../pages/AdminOverview'));
@@ -32,7 +29,7 @@ function DashboardRouter({ role, sub, onNav, user, onProfileUpdated }) {
   const profile = <Profile role={role} user={user} onProfileUpdated={onProfileUpdated} />;
   const map = {
     student: { home: <StudentDashboard onNav={onNav} />, courses: <StudentCourses />, linebot: <StudentLineBot />, shorts: <StudentShortsWall />, profile },
-    teacher: { home: <TeacherDashboard onNav={onNav} />, courses: <TeacherCourses />, upload: <TeacherUpload />, shortStudio: <TeacherShortStudio onNav={onNav} />, shortManage: <TeacherShortManage onNav={onNav} />, shortScripts: <TeacherShortScripts onNav={onNav} />, shortUploads: <TeacherShortUploads onNav={onNav} />, reviewShorts: <TeacherVideoReview />, profile },
+    teacher: { home: <TeacherDashboard onNav={onNav} />, courses: <TeacherCourses />, upload: <TeacherUpload />, shortStudio: <TeacherShortStudio onNav={onNav} />, shortManage: <TeacherShortManage onNav={onNav} />, profile },
     admin:   { home: <AdminOverview onNav={onNav} />, users: <AdminUsers />, courses: <AdminCourses />, videos: <AdminVideos />, youtubeLifecycle: <AdminYouTubeLifecycle />, geminiKey: <AdminGeminiKey />, feedback: <AdminFeedback />, stats: <AdminStats />, profile },
   };
   return map[role]?.[sub] || null;

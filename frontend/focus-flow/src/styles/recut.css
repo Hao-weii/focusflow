@@ -267,10 +267,12 @@
 .rc-help-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 
 /* 數位分身鏡頭：時間欄較寬，字幕前加小標 */
-.rc-line-shot { grid-template-columns: 6.6em minmax(0, 1fr); }
-.rc-concept { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; color: var(--ff-chalk-body); }
-.rc-concept strong { color: var(--ff-chalk-white); }
-.rc-concept .rc-select { width: auto; min-width: 10em; }
+.rc-line-shot { grid-template-columns: 6.6em minmax(0, 1fr) auto; }
+/* 數位分身逐句改稿：編輯框與依據（老師改的是口白與字幕，依據列出這句引用的逐字稿片段） */
+.rc-shot-editor { display: grid; gap: 8px; }
+/* 沒有本機原片時「原片」改成連到 YouTube 的那個時間，外觀和播放按鈕一樣。 */
+a.rc-time { text-decoration: none; }
+.rc-basis { display: grid; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; color: var(--ff-chalk-muted); font-size: var(--ff-text-body); }
 .rc-shot-sub { color: var(--ff-chalk-muted); font-size: var(--ff-text-body); }
 .rc-shot-sub > span { margin-right: 6px; padding: 0 6px; border-radius: var(--ff-radius-sm); background: var(--ff-white-06); font-size: var(--ff-text-min-cjk); color: var(--ff-chalk-body); }
 
@@ -517,8 +519,7 @@
 .rc-toolbar > .rc-tabs { margin-right: auto; }
 
 /* 選題：標題與產片方式一塊；清單底部一列「已選數量｜取消｜開始製作」，不固定。 */
-.rc-picker-head .rc-mode-set { margin-bottom: 0; margin-top: 14px; }
-.rc-picker-head .rc-question { font-size: var(--ff-text-title); }
+.rc-picker-head .rc-mode-set { margin-bottom: 0; margin-top: 14px; }.rc-picker-head .rc-question { font-size: var(--ff-text-title); }
 .rc-picker-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--ff-divider); }
 .rc-picker-count { margin-right: auto !important; color: var(--ff-chalk-muted); font-size: var(--ff-text-min-cjk); }
 .rc-picker-count strong { color: var(--ff-chalk-white); font-variant-numeric: tabular-nums; }

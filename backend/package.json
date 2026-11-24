@@ -18,6 +18,7 @@
     "db:ensure-video-vector-index": "node src/scripts/ensureVideoVectorIndex.js",
     "db:ensure-parent-storage": "node src/scripts/ensureParentStorage.js",
     "db:repair-legacy-enrollments": "node src/scripts/repairLegacyEnrollments.js",
+    "db:backfill-production-mode": "node src/scripts/backfillShortScriptProductionMode.js",
     "db:import-students": "node src/scripts/importStudents.js",
     "db:import-open-edu-videos": "node src/scripts/importOpenEduVideos.js",
     "db:sync-atlas": "node src/scripts/syncLocalMongoToAtlas.js",

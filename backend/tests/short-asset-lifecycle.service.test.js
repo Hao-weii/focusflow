@@ -182,6 +182,7 @@ describe('短片上傳描述標記（#29）', () => {
       _id: scriptId,
       courseId: ids.teacherCourse,
       topic: '重拍主題',
+      status: 'script_approved',
       versions: [{ versionNo: 1 }],
     });
     const asset = addAsset({ sourceScriptId: scriptId, reviewStatus: 'rejected', description: '舊版說明' });

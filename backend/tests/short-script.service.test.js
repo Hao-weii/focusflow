@@ -85,7 +85,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 10 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -112,7 +112,7 @@ describe('shortScript.service 證據包凍結', () => {
     const { candidates } = await listTopicCandidates({ user: TEACHER, courseId: ids.teacherCourse });
     const second = candidates[1];
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
       topicKey: second.topicKey,
@@ -129,7 +129,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 怎麼裝?', askCount: 3, questionEmbedding: [0, 1, 0] });
     addChunkSeries({ count: 20 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -144,7 +144,7 @@ describe('shortScript.service 證據包凍結', () => {
     addChunkSeries({ count: 20 });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
         topicKey: '這個主題不存在',
@@ -163,7 +163,7 @@ describe('shortScript.service 證據包凍結', () => {
 
     // 換題等於系統擅自改掉教師的決定——教師以為在做 A，拿到的卻是 B。
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
         topicKey: noEvidence.topicKey,
@@ -176,7 +176,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 20 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -193,7 +193,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 10 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -209,7 +209,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 10 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -222,7 +222,7 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 10 });
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -231,7 +231,9 @@ describe('shortScript.service 證據包凍結', () => {
     store.videoSegments.length = 0;
 
     const reloaded = await shortScriptService.getScriptById({ user: TEACHER, scriptId: script._id });
-    assert.equal(JSON.stringify(reloaded.evidence), before);
+    // playback 是讀取時才附上的原片播放方式（不存資料庫），比對凍結內容時排除。
+    const frozen = reloaded.evidence.map(({ playback, ...item }) => item);
+    assert.equal(JSON.stringify(frozen), before);
   });
 
   it('第一名證據不足時換下一名，不是直接失敗（DR-12 第 3 層）', async () => {
@@ -256,7 +258,7 @@ describe('shortScript.service 證據包凍結', () => {
       });
     }
 
-    const script = await shortScriptService.createScriptWithFrozenEvidence({
+    const script = await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
@@ -274,7 +276,7 @@ describe('shortScript.service 證據包凍結', () => {
     addChunkSeries({ count: 2 });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
       }),
@@ -286,7 +288,7 @@ describe('shortScript.service 證據包凍結', () => {
     addChunkSeries({ count: 10 });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
       }),
@@ -299,7 +301,7 @@ describe('shortScript.service 證據包凍結', () => {
     addChunkSeries({ count: 2 });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
       }),
@@ -311,13 +313,13 @@ describe('shortScript.service 證據包凍結', () => {
     addQuestion({ question: 'OpenCV 跟 YOLO 差在哪?', askCount: 8 });
     addChunkSeries({ count: 10 });
 
-    await shortScriptService.createScriptWithFrozenEvidence({
+    await shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
       user: TEACHER,
       courseId: ids.teacherCourse,
     });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: TEACHER,
         courseId: ids.teacherCourse,
       }),
@@ -330,7 +332,7 @@ describe('shortScript.service 證據包凍結', () => {
     addChunkSeries({ count: 10 });
 
     await assert.rejects(
-      () => shortScriptService.createScriptWithFrozenEvidence({
+      () => shortScriptService.createScriptWithFrozenEvidence({ productionMode: 'avatar',
         user: { id: ids.otherTeacher, role: 'teacher' },
         courseId: ids.teacherCourse,
       }),

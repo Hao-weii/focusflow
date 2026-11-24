@@ -62,9 +62,12 @@ const SHORT_ASSET_STATUSES = {
 // 短影片腳本的生命週期（規格書附錄 F）。
 // dismissed 有兩個入口：教師在候選階段直接否決，或系統判定證據包無轉折句不適用 8 拍弧線。
 // 兩者都必須留痕，否則同一個主題會一再被自動選中。
+// script_approved：數位分身的腳本經老師核准、可以交給教授製作（與原片剪輯的核准講稿對齊）。
+// approved 仍只代表「成品已上架」，兩者不能混用。
 const SHORT_SCRIPT_STATUSES = {
   EVIDENCE_READY: 'evidence_ready',
   GENERATED: 'generated',
+  SCRIPT_APPROVED: 'script_approved',
   CHANGES_REQUESTED: 'changes_requested',
   APPROVED: 'approved',
   DISMISSED: 'dismissed',
@@ -89,6 +92,14 @@ const SHORT_ASSET_REVIEW_REASON_CODES = {
   INCOMPLETE: 'incomplete',
   OTHER: 'other',
 };
+
+// 成品退回時，這些原因代表內容有問題，要回到腳本重新核准；只有聲音、畫面、字幕問題時腳本不動、重新傳回影片。
+// 與原片剪輯的退回範圍一致（frontend recutFlow.rejectScope）；「其他」無法判斷，保守地回到腳本。
+const SHORT_ASSET_CONTENT_REASON_CODES = Object.freeze([
+  SHORT_ASSET_REVIEW_REASON_CODES.CONTENT_INCORRECT,
+  SHORT_ASSET_REVIEW_REASON_CODES.INCOMPLETE,
+  SHORT_ASSET_REVIEW_REASON_CODES.OTHER,
+]);
 
 const YOUTUBE_AVAILABILITIES = {
   PENDING: 'pending',
@@ -200,6 +211,7 @@ module.exports = {
   SHORT_ASSET_REVIEW_STATUS_VALUES: Object.values(SHORT_ASSET_REVIEW_STATUSES),
   SHORT_ASSET_REVIEW_REASON_CODES,
   SHORT_ASSET_REVIEW_REASON_CODE_VALUES: Object.values(SHORT_ASSET_REVIEW_REASON_CODES),
+  SHORT_ASSET_CONTENT_REASON_CODES,
   YOUTUBE_AVAILABILITIES,
   YOUTUBE_AVAILABILITY_VALUES: Object.values(YOUTUBE_AVAILABILITIES),
   YOUTUBE_PRIVACY_STATUSES,

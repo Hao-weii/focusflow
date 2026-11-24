@@ -3,8 +3,8 @@ import { beforeEach, describe, it } from 'node:test';
 
 import {
   OPEN_SCRIPT_EVENT,
-  SHORT_SCRIPT_PAGE,
-  SHORT_UPLOAD_PAGE,
+  SHORT_STUDIO_PAGE,
+  SHORT_MANAGE_PAGE,
   consumePendingScriptOpen,
   isScriptTargetForPage,
   pickInitialCourseId,
@@ -29,30 +29,30 @@ describe('開啟指定腳本的深連結', () => {
 
   it('沒指定目標頁時給腳本頁（退回通知維持原本行為）', () => {
     requestOpenScript({ scriptId: 's1', courseId: 'c1' });
-    assert.equal(consumePendingScriptOpen(SHORT_UPLOAD_PAGE), null);
-    assert.deepEqual(consumePendingScriptOpen(SHORT_SCRIPT_PAGE), { scriptId: 's1', courseId: 'c1', page: SHORT_SCRIPT_PAGE });
-    assert.equal(consumePendingScriptOpen(SHORT_SCRIPT_PAGE), null);
+    assert.equal(consumePendingScriptOpen(SHORT_MANAGE_PAGE), null);
+    assert.deepEqual(consumePendingScriptOpen(SHORT_STUDIO_PAGE), { scriptId: 's1', courseId: 'c1', page: SHORT_STUDIO_PAGE });
+    assert.equal(consumePendingScriptOpen(SHORT_STUDIO_PAGE), null);
   });
 
   it('指定上傳短片頁時，腳本頁不會取走這個請求', () => {
-    requestOpenScript({ scriptId: 's2', courseId: 'c1', page: SHORT_UPLOAD_PAGE });
-    assert.equal(consumePendingScriptOpen(SHORT_SCRIPT_PAGE), null);
-    assert.equal(consumePendingScriptOpen(SHORT_UPLOAD_PAGE).scriptId, 's2');
+    requestOpenScript({ scriptId: 's2', courseId: 'c1', page: SHORT_MANAGE_PAGE });
+    assert.equal(consumePendingScriptOpen(SHORT_STUDIO_PAGE), null);
+    assert.equal(consumePendingScriptOpen(SHORT_MANAGE_PAGE).scriptId, 's2');
   });
 
   it('舊格式（沒有 page 欄位）視為腳本頁', () => {
     sessionStorage.setItem('ff_open_script', JSON.stringify({ scriptId: 's3', courseId: '' }));
-    assert.equal(consumePendingScriptOpen(SHORT_UPLOAD_PAGE), null);
+    assert.equal(consumePendingScriptOpen(SHORT_MANAGE_PAGE), null);
     assert.equal(consumePendingScriptOpen().scriptId, 's3');
   });
 
   it('已掛載的頁面收到的事件帶有目標頁，可依頁面過濾', () => {
     const received = [];
     window.addEventListener(OPEN_SCRIPT_EVENT, (event) => received.push(event.detail));
-    requestOpenScript({ scriptId: 's4', courseId: 'c2', page: SHORT_UPLOAD_PAGE });
+    requestOpenScript({ scriptId: 's4', courseId: 'c2', page: SHORT_MANAGE_PAGE });
     assert.equal(received.length, 1);
-    assert.equal(isScriptTargetForPage(received[0], SHORT_UPLOAD_PAGE), true);
-    assert.equal(isScriptTargetForPage(received[0], SHORT_SCRIPT_PAGE), false);
+    assert.equal(isScriptTargetForPage(received[0], SHORT_MANAGE_PAGE), true);
+    assert.equal(isScriptTargetForPage(received[0], SHORT_STUDIO_PAGE), false);
   });
 
   it('沒有 scriptId 時不送出請求', () => {
@@ -83,7 +83,7 @@ describe('製作新短片的深連結', () => {
 
   it('只交給指定的頁面，且不需要 scriptId', () => {
     requestNewShort({ page: 'shortStudio', courseId: 'c1' });
-    assert.equal(consumePendingScriptOpen(SHORT_SCRIPT_PAGE), null);
+    assert.equal(consumePendingScriptOpen(SHORT_MANAGE_PAGE), null);
     assert.deepEqual(consumePendingScriptOpen('shortStudio'), { intent: 'new', scriptId: '', courseId: 'c1', page: 'shortStudio' });
   });
 

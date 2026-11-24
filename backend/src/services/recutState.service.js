@@ -13,6 +13,8 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const mutationContext = new AsyncLocalStorage();
 const MUTATION_LEASE_MS = 120000;
 
+// 新腳本建立時一定會指定產片方式，Shared Atlas 的舊腳本也已補齊（2026-11-23）。
+// 這裡的退路只給還沒跑 `npm run db:backfill-production-mode` 的本機或其他資料庫用。
 const productionMode = (script) => script.productionMode || PRODUCTION_MODES.AVATAR;
 const recutSnapshot = (script) => ({
   state: S.IDLE, revision: 0, currentVersionId: null, currentAssetId: null,

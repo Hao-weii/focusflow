@@ -38,6 +38,43 @@ function formatTimestamp(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+// ── 逐句改稿（2026-11-23 決策 Q1-1、Q1-1a、Q1-2）──────────────────────────
+// 老師移除的句子不出現在影片與下載的腳本，剩下各句依原本秒數往前接，重新排時間。
+
+const parseClock = (text) => {
+  const match = String(text || '').trim().match(/^(\d+):(\d{1,2})$/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+};
+
+export function shotSeconds(shot) {
+  const [start, end] = String(shot?.timeRange || '').split(/\s*[–~-]\s*/).map(parseClock);
+  return start !== null && end !== null && end > start ? end - start : 0;
+}
+
+// 回傳每一句加上重排後的 timeRange（被移除的句子 displayRange 為 null），以及留下的總秒數。
+export function arrangeShots(shots = []) {
+  let cursor = 0;
+  const arranged = shots.map((shot) => {
+    if (shot.removed) return { ...shot, displayRange: null };
+    const seconds = shotSeconds(shot);
+    const displayRange = seconds ? `${formatTimestamp(cursor)}–${formatTimestamp(cursor + seconds)}` : shot.timeRange || '';
+    cursor += seconds;
+    return { ...shot, displayRange };
+  });
+  return { shots: arranged, totalSeconds: cursor };
+}
+
+// 少於這個秒數只提醒、不擋（Q1-2）。
+export const SHORT_TOTAL_WARN_SEC = 20;
+
+// 刪掉這幾種句子會影響敘事，在那句原位用一行說明（Q1-1a）；其他句子直接刪，不提示。
+export const REMOVAL_IMPACT = {
+  hook: '這句是開場的提問，刪掉後短片會直接進入內容。',
+  reversal: '這句推翻前一句的說法，刪掉後前後的對比會不見。',
+  climax: '這句揭曉開場問題的答案，刪掉後開場的問題不會被回答。',
+  conclusion: '這句是整支片的重點結論。',
+};
+
 // 專有名詞用 <lang xml:lang="en-US"> 包起來，避免中文語音把 OpenCV 唸成注音。
 // 只做機械性的英數字串包裝；重音 <emphasis> 屬於編輯判斷，無法自動推導，留給教師標。
 function toSsmlLine(text) {
@@ -253,6 +290,9 @@ export function renderScriptMarkdown(script, version, metaphorIndex = 0) {
   const { payload } = version;
   const settings = payload.globalSettings || {};
   const metaphor = (payload.visualMetaphorOptions || [])[metaphorIndex];
+  // 老師移除的句子不交給教授；剩下的句子用重排後的時間。
+  const { shots: arranged, totalSeconds } = arrangeShots(payload.shots || []);
+  const keptShots = arranged.filter((shot) => !shot.removed).map((shot) => ({ ...shot, timeRange: shot.displayRange }));
 
   return [
     `# 🎬 資訊型短影音腳本（教師數位分身 × 標準敘事弧線）`,
@@ -286,7 +326,7 @@ export function renderScriptMarkdown(script, version, metaphorIndex = 0) {
     `- **觀眾原本可能以為**：${settings.audienceAssumption || '—'}`,
     `- **觀眾看完後應該發現**：${settings.audienceTakeaway || '—'}`,
     `- **目標受眾**：${settings.targetAudience || '—'}`,
-    '- **影片長度**：30 秒',
+    `- **影片長度**：約 ${totalSeconds || 30} 秒`,
     '- **影片語氣**：知識解說',
     '',
     '---',
@@ -303,18 +343,18 @@ export function renderScriptMarkdown(script, version, metaphorIndex = 0) {
     '',
     '---',
     '',
-    '## 5. 分鏡（8 拍，標準弧線）',
+    `## 5. 分鏡（${keptShots.length} 拍，標準弧線）`,
     '',
     '> 教師數位分身全程在下 1/3，以下只標注上 2/3 的 B-roll 與講述內容。',
     '',
-    renderShots(payload.shots),
+    renderShots(keptShots),
     '',
     '---',
     '',
     '## 6. SSML（零樣本語音複製）',
     '',
     '```xml',
-    renderSsml(payload.shots),
+    renderSsml(keptShots),
     '```',
     '',
     '> 專有名詞已自動以 `<lang xml:lang="en-US">` 包起來。**重音 `<emphasis>` 需由教師自行標註**——哪一句該強調屬於編輯判斷，無法自動推導。',

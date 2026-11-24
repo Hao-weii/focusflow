@@ -4513,6 +4513,8 @@ paths:
 
         `approved` 不接受退件 reasons，也不會直接把 lifecycle `status` 改為 `published`。
         `rejected` 至少需要一個結構化 reason；`other` 必須附非空白 note。
+        數位分身成品退回時，含 `contentIncorrect`、`incomplete` 或 `other` 的腳本回到 `changes_requested`、要重新核准；
+        只有 `audioIssue`、`visualQuality`、`subtitleIssue` 時腳本維持 `script_approved`，重新傳回影片即可（與原片剪輯的退回範圍一致）。
 
         若回傳 `SHORT_ASSET_REVIEW_STALE`，代表素材已產生新版本；若回傳
         `SHORT_ASSET_REVIEW_CONFLICT`，代表同一 generation 已由其他操作完成審核。
@@ -4886,12 +4888,13 @@ paths:
         被淘汰的候選會記在 `selectionReason.rejectedForEvidence`。
 
         傳 `topicKey` 時只評估教師指定的那一題；該題證據不足即失敗，不會改選其他題。
+        `productionMode` 必填（`avatar` 或 `recut`），2026-11-23 起不再預設數位分身；缺少或不合法回 `400 VALIDATION_ERROR`。
         新腳本狀態為 `evidence_ready`，尚未呼叫 LLM。
       operationId: createShortScript
       parameters:
         - $ref: '#/components/parameters/CourseId'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -4904,7 +4907,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ShortScriptResponse'
         '400':
-          $ref: '#/components/responses/InvalidIdError'
+          description: "`courseId` 格式錯誤（`INVALID_ID`），或 `productionMode` 缺少或不合法（`VALIDATION_ERROR`）。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -5420,20 +5427,24 @@ paths:
     post:
       tags:
         - Short Scripts
-      summary: 以 LLM 生成新一版腳本
+      summary: 在背景以 LLM 生成新一版腳本
       description: |
-        允許的前置狀態為 `evidence_ready` 或 `changes_requested`，成功後轉為 `generated` 並在 `versions` 附加一版。
+        數位分身在背景產生腳本（2026-11-23 與原片剪輯對齊）：檢查通過後把 `generation.state` 設為 `running` 並立刻回 `202`，產生在背景進行。
+        完成時狀態轉為 `generated`、在 `versions` 附加一版，`generation.state` 回到 `null`；失敗時 `generation.state` 為 `failed`，
+        `generation.errorCode` 記錄原因（例如 `SHORT_SCRIPT_GENERATION_FAILED`、`SHORT_SCRIPT_CITATION_INVALID`、`SHORT_SCRIPT_ARC_NOT_APPLICABLE`、`SHORT_SCRIPT_EVIDENCE_EMPTY`、`SHORT_SCRIPT_PROVIDER_NOT_CONFIGURED`），再呼叫一次即可重新產生。
+        後端重啟時仍在 `running` 的會改成 `failed`（`SHORT_SCRIPT_GENERATION_INTERRUPTED`），不自動重跑。產生中不能改稿、收起或換產片方式。
 
+        允許的前置狀態為 `evidence_ready` 或 `changes_requested`；已核准的腳本要先撤回核准。
         上一版的回饋類型決定是否重撈證據：`retrieval` 會先重新檢索並凍結證據，`narrative` 沿用原證據、只把回饋帶進 prompt。
         生成結果引用了證據包以外的片段時，最多重試 `SHORT_SCRIPT_GENERATION_RETRY_LIMIT` 次。
-        每支短片最多產生 `SHORT_SCRIPT_MAX_VERSIONS` 版（預設 10 版），達到上限回 409 `SHORT_SCRIPT_VERSION_LIMIT_EXCEEDED`。
-        失敗回應的 `error.details`（嘗試次數、驗證錯誤、最後一次原始輸出）只在非 production 環境回傳。
+        每支短片合計最多呼叫 Gemini `SHORT_SCRIPT_MAX_CALLS` 次（預設 30 次，每次重試都算）；剩下的次數比重試上限少時，只呼叫到用完為止。
+        同一門課的原片剪輯（排隊或產生講稿中）與數位分身（產生中）合計最多 5 支同時進行。
       operationId: generateShortScriptVersion
       parameters:
         - $ref: '#/components/parameters/ScriptId'
       responses:
-        '200':
-          description: 已生成新版本，回傳更新後的腳本
+        '202':
+          description: 已開始在背景產生，回傳 `generation.state` 為 `running` 的腳本
           content:
             application/json:
               schema:
@@ -5448,73 +5459,27 @@ paths:
           $ref: '#/components/responses/ShortScriptNotFoundError'
         '409':
           description: |
-            - `SHORT_SCRIPT_STATE_INVALID`：目前狀態不允許產生
-            - `SHORT_SCRIPT_VERSION_LIMIT_EXCEEDED`：這支短片已產生到版本上限
+            - `SHORT_SCRIPT_STATE_INVALID`：目前狀態不允許產生（含腳本已核准、正在產生）
+            - `SHORT_SCRIPT_CALL_LIMIT_EXCEEDED`：這支短片的 Gemini 呼叫次數已用完
+            - `RECUT_BATCH_LIMIT_EXCEEDED`：同一門課已有 5 支在產生
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '422':
-          description: |
-            - `SHORT_SCRIPT_EVIDENCE_EMPTY`：`retrieval` 回饋重撈後證據不足
-            - `SHORT_SCRIPT_ARC_NOT_APPLICABLE`：證據沒有轉折句，不適用 8 拍敘事弧線
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                arcNotApplicable:
-                  value:
-                    success: false
-                    message: The frozen evidence contains no reversal, so the 8-shot arc does not apply.
-                    error:
-                      code: SHORT_SCRIPT_ARC_NOT_APPLICABLE
-        '500':
-          description: 未設定 `GEMINI_API_KEY`，不會 fallback 成模板輸出（`SHORT_SCRIPT_PROVIDER_NOT_CONFIGURED`）。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                providerNotConfigured:
-                  value:
-                    success: false
-                    message: GEMINI_API_KEY is required for short script generation.
-                    error:
-                      code: SHORT_SCRIPT_PROVIDER_NOT_CONFIGURED
-        '502':
-          description: |
-            - `SHORT_SCRIPT_GENERATION_FAILED`：LLM provider 呼叫失敗
-            - `SHORT_SCRIPT_OUTPUT_INVALID`：重試上限內都無法解析成 JSON
-            - `SHORT_SCRIPT_CITATION_INVALID`：重試上限內都未通過引用與格式驗證
-            - `EMBEDDING_PROVIDER_ERROR`：`retrieval` 回饋重撈證據時 embedding provider 失敗
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                citationInvalid:
-                  value:
-                    success: false
-                    message: Generated script cited chunk ids outside the frozen evidence.
-                    error:
-                      code: SHORT_SCRIPT_CITATION_INVALID
-                generationFailed:
-                  value:
-                    success: false
-                    message: Short script generation provider failed.
-                    error:
-                      code: SHORT_SCRIPT_GENERATION_FAILED
   /api/v1/short-scripts/{scriptId}/review:
     post:
       tags:
         - Short Scripts
       summary: 審核腳本、退回選題或恢復製作
       description: |
-        `decision` 接受 `request_changes`、`dismiss`、`return_to_picker` 與 `restore`。`approved` 不開放人工設定：
+        `decision` 接受 `approve_script`、`withdraw_approval`、`request_changes`、`dismiss`、`return_to_picker` 與 `restore`。`approved` 不開放人工設定：
         腳本只會在對應成品通過審核並上架後，由系統標成 `approved`；傳 `approve` 會回 `400`。
 
-        `request_changes` 只用於數位分身（原片剪輯回 `409 RECUT_STATE_INVALID`），必須附 `feedback` 與 `feedbackType`（`retrieval` 或 `narrative`，由教師指定，系統不猜），回饋記在最新一版上。
+        `approve_script`、`withdraw_approval`、`request_changes` 只用於數位分身（原片剪輯回 `409 RECUT_STATE_INVALID`）。
+        `approve_script` 把 `generated` 的腳本改成 `script_approved`，並在最新一版記下 `approvedBy`、`approvedAt`；核准後才能傳回影片。
+        `withdraw_approval` 把 `script_approved` 改回 `generated`，只在影片還沒傳回、或傳回的影片已被退回時可用，否則回 `409 SHORT_SCRIPT_STATE_INVALID`。
+        已核准的腳本不能 `request_changes` 或重新產生，要先撤回核准。
+        `request_changes` 必須附 `feedback` 與 `feedbackType`（`retrieval` 或 `narrative`，由教師指定，系統不猜），回饋記在最新一版上。
 
         `dismiss`（不做這支）兩種產片方式都可用，`feedback` 會存成 `dismissReason`，並記下收起前的狀態；原片剪輯正在產生、製作或已核准上架時回 `409 RECUT_STATE_INVALID`。
         `return_to_picker` 將等待教師處理的短片退回課程選題頁，保留腳本 ID、講稿及製作進度。進行中的工作與已發布的成品不能退回。
@@ -5575,6 +5540,184 @@ paths:
           $ref: '#/components/responses/ShortScriptNotFoundError'
         '409':
           $ref: '#/components/responses/ShortScriptStateInvalidError'
+  /api/v1/short-scripts/{scriptId}/generate/cancel:
+    post:
+      tags:
+        - Short Scripts
+      summary: 取消數位分身的背景產生
+      description: |
+        只在 `generation.state` 為 `running` 時可用：把 `generation.state` 清為 `null`，腳本回到原本的步驟（`evidence_ready` 或 `changes_requested`），不新增版本。
+        已送出的 Gemini 呼叫照算額度；之後的重試不再送出，晚到的結果也不寫入（每次背景產生有自己的 `runId`）。
+      operationId: cancelShortScriptGeneration
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+      responses:
+        '200':
+          description: 已取消，回傳更新後的腳本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortScriptResponse'
+        '400':
+          $ref: '#/components/responses/InvalidIdError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ShortScriptManageForbiddenError'
+        '404':
+          $ref: '#/components/responses/ShortScriptNotFoundError'
+        '409':
+          description: 沒有正在進行的產生（`SHORT_SCRIPT_STATE_INVALID`），或是原片剪輯的腳本（`RECUT_STATE_INVALID`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/short-scripts/{scriptId}/shots/{shotNo}:
+    patch:
+      tags:
+        - Short Scripts
+      summary: 數位分身逐句修改：改口白與字幕，或移除、加回這一句
+      description: |
+        改的是最新一版的內容；第一次改某一句時，改前的口白與字幕存在該句的 `original`，這一版標成 `edited`，並清空上一次的 `flowCheck`。
+        只在 `generated` 或 `changes_requested` 時可改，改完腳本狀態為 `generated`（要重新核准）；已核准的腳本要先撤回核准。
+        不呼叫 AI，不算 Gemini 額度。口白必填、最多 80 字；字幕最多 20 字、不能和口白相同；不可有簡體字。
+        每一句都能移除（`removed: true`），但至少要留一句。原片剪輯的腳本回 `409 RECUT_STATE_INVALID`。
+      operationId: editShortScriptShot
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/ShotNo'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortScriptShotEditRequest'
+            examples:
+              edit:
+                value:
+                  narration: 你以為 OpenCV 一定要 GPU？其實 CPU 就能跑。
+                  subtitle: CPU 就能跑
+              remove:
+                value:
+                  removed: true
+      responses:
+        '200':
+          description: 已修改，回傳更新後的腳本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortScriptResponse'
+        '400':
+          description: "`scriptId` 格式錯誤（`INVALID_ID`），或口白、字幕、`removed` 驗證失敗（`VALIDATION_ERROR`）。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ShortScriptManageForbiddenError'
+        '404':
+          description: 腳本不存在（`SHORT_SCRIPT_NOT_FOUND`）或沒有這一句（`NOT_FOUND`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ShortScriptStateInvalidError'
+  /api/v1/short-scripts/{scriptId}/shots/{shotNo}/rewrite:
+    post:
+      tags:
+        - Short Scripts
+      summary: 數位分身請 AI 只重寫這一句
+      description: |
+        口白與字幕一起重寫，依據仍限於凍結的證據；可附老師的修改意見 `note`（最多 300 字）。
+        算一次 Gemini 額度（`SHORT_SCRIPT_MAX_CALLS`，用完回 `409 SHORT_SCRIPT_CALL_LIMIT_EXCEEDED`）。
+        AI 輸出引用證據外的片段或不合字幕、繁體規則時不寫入、額度照算，回 `502 SHORT_SCRIPT_OUTPUT_INVALID`。
+        狀態規則與逐句修改相同。
+      operationId: rewriteShortScriptShot
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/ShotNo'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortScriptShotRewriteRequest'
+      responses:
+        '200':
+          description: 已重寫，回傳更新後的腳本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortScriptResponse'
+        '400':
+          $ref: '#/components/responses/InvalidIdError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ShortScriptManageForbiddenError'
+        '404':
+          description: 腳本不存在（`SHORT_SCRIPT_NOT_FOUND`）或沒有這一句（`NOT_FOUND`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            - `SHORT_SCRIPT_STATE_INVALID`：目前狀態不允許修改（含腳本已核准）
+            - `SHORT_SCRIPT_CALL_LIMIT_EXCEEDED`：這支短片的 Gemini 呼叫次數已用完
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: AI 呼叫失敗（`SHORT_SCRIPT_GENERATION_FAILED`），或輸出沒通過檢查（`SHORT_SCRIPT_OUTPUT_INVALID`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/short-scripts/{scriptId}/flow-check:
+    post:
+      tags:
+        - Short Scripts
+      summary: 數位分身改稿後檢查前後句接不接得上
+      description: |
+        只看沒有移除的句子，把接不上的列成 `flowCheck.issues`（每項為留下的那一句 `shotNo` 與說明），存在最新一版；再改任何一句就清空。
+        只是建議，老師仍可直接核准腳本。算一次 Gemini 額度；狀態規則與逐句修改相同。
+      operationId: checkShortScriptFlow
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+      responses:
+        '200':
+          description: 已檢查，回傳更新後的腳本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortScriptResponse'
+        '400':
+          $ref: '#/components/responses/InvalidIdError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ShortScriptManageForbiddenError'
+        '404':
+          $ref: '#/components/responses/ShortScriptNotFoundError'
+        '409':
+          description: |
+            - `SHORT_SCRIPT_STATE_INVALID`：目前狀態不允許修改（含腳本已核准）
+            - `SHORT_SCRIPT_CALL_LIMIT_EXCEEDED`：這支短片的 Gemini 呼叫次數已用完
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: AI 呼叫失敗（`SHORT_SCRIPT_GENERATION_FAILED`），或回傳無法解讀（`SHORT_SCRIPT_OUTPUT_INVALID`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/short-scripts/{scriptId}/asset:
     post:
       tags:
@@ -5584,7 +5727,7 @@ paths:
         教師依腳本產出影片後上傳，建立 draft ShortAsset，**不會直接進學生牆**；對學生公開的閘門是成品審核（`POST /api/v1/shorts/{shortAssetId}/review`）。
 
         - 必須確認 AI 揭露標示與教師數位分身書面同意（`aiDisclosureConfirmed`、`consentConfirmed` 皆為 `true`）。
-        - 腳本至少要有一個生成版本；`versionNo` 省略時使用最新一版，指定的版本不存在即回 `400`。
+        - 腳本至少要有一個生成版本，且狀態必須是 `script_approved`（老師已核准腳本）或 `approved`（已上架、另傳一支），否則回 `409`；`versionNo` 省略時使用最新一版，指定的版本不存在即回 `400`。
         - 同一腳本已有尚未上架的成品（通常是被退回的那支）時，會把它換成新一代（`generationVersion` +1），不另建資產。
         - 回應後 backend 會在背景把影片以 unlisted 上傳 YouTube 供教師預覽；上傳結果請看之後讀到的 `upload` 欄位。
         - 驗證失敗時已寫入磁碟的上傳檔會被刪除。
@@ -5635,7 +5778,7 @@ paths:
         '404':
           $ref: '#/components/responses/ShortScriptNotFoundError'
         '409':
-          description: 腳本還沒有任何生成版本可以拍攝（`SHORT_SCRIPT_STATE_INVALID`）。
+          description: 腳本還沒有任何生成版本可以拍攝，或腳本尚未核准（`SHORT_SCRIPT_STATE_INVALID`）。
           content:
             application/json:
               schema:
@@ -6715,6 +6858,14 @@ components:
       description: 目標短影片腳本的 MongoDB ObjectId（腳本回應中的 `_id`）。
       schema:
         $ref: '#/components/schemas/ObjectId'
+    ShotNo:
+      name: shotNo
+      in: path
+      required: true
+      description: 數位分身腳本的鏡號（1～8，對應最新一版 `payload.shots[].shotNo`）。
+      schema:
+        type: integer
+        minimum: 1
     RecutTaskId:
       name: taskId
       in: path
@@ -11113,11 +11264,12 @@ components:
               $ref: '#/components/schemas/AdminFeedbackItem'
     ShortScriptStatus:
       description: |
-        短影片腳本生命週期。`approved` 只會在對應成品上架後由系統設定，不能透過審核端點設定；`dismissed` 為終態。
+        短影片腳本生命週期。`script_approved` 是數位分身老師核准腳本、可以交給教授製作並傳回影片；`approved` 只會在對應成品上架後由系統設定，不能透過審核端點設定；`dismissed` 為終態。
       type: string
       enum:
         - evidence_ready
         - generated
+        - script_approved
         - changes_requested
         - approved
         - dismissed
@@ -11159,6 +11311,18 @@ components:
         expandedFrom:
           description: 由鄰接擴展補進時，記錄是從哪個命中片段擴展；直接命中為 `null`。
           type: [string, 'null']
+        playback:
+          description: |
+            讀取腳本時才附上的原片播放方式（不存資料庫），供逐句改稿的「依據」跳到原片時間；對不到課程影片時為 `null`。
+            `local` 為 `true` 時可用 `GET /api/v1/videos/{videoObjectId}/source` 播放本機原片，否則用 `youtubeVideoId`。
+          type: [object, 'null']
+          properties:
+            videoObjectId:
+              type: string
+            local:
+              type: boolean
+            youtubeVideoId:
+              type: [string, 'null']
     ShortScriptSourceQuestion:
       description: 被合併進此主題的原始提問。
       type: object
@@ -11442,10 +11606,37 @@ components:
         rejectedAsAsset:
           description: 這一版的回饋來自成品影片被退回，而不是腳本審核。
           type: boolean
+        edited:
+          description: 老師逐句改過這一版（手動改字、移除或請 AI 重寫單句）。
+          type: boolean
+        flowCheck:
+          description: 改稿後的銜接檢查；再改任何一句就清空為 `null`。
+          type: [object, 'null']
+          properties:
+            checkedAt:
+              type: string
+              format: date-time
+            issues:
+              type: array
+              items:
+                type: object
+                properties:
+                  shotNo:
+                    type: integer
+                  message:
+                    type: string
+        approvedBy:
+          description: 數位分身老師核准這一版腳本的人；未核准或已撤回時為 `null`。
+          anyOf:
+            - $ref: '#/components/schemas/ObjectId'
+            - type: 'null'
+        approvedAt:
+          type: [string, 'null']
+          format: date-time
     ShortScriptProductionMode:
+      description: 產片方式：`avatar` 數位分身、`recut` 原片剪輯。建立腳本時必填（2026-11-23 起不再預設）。
       type: string
       enum: [avatar, recut]
-      default: avatar
     RecutSnapshot:
       type: object
       required: [state, revision, currentVersionId, currentAssetId, currentAssetGenerationVersion, activeTaskId, lastCompletedTaskId, pendingEditId]
@@ -12113,6 +12304,30 @@ components:
           type: boolean
           default: false
           description: 已退回選題的腳本可從教師選題頁接續原進度。舊紀錄省略此欄位時視為 false。
+        generation:
+          description: 數位分身在背景產生腳本的進度；`state` 為 `null`（沒有進行中的產生）、`running` 或 `failed`。
+          type: object
+          properties:
+            state:
+              type: [string, 'null']
+              enum: [running, failed, null]
+            runId:
+              description: 這一次背景產生的識別碼；取消後再開始的新一次會換一個，舊的結果不會寫入。
+              type: [string, 'null']
+            startedAt:
+              type: [string, 'null']
+              format: date-time
+            finishedAt:
+              type: [string, 'null']
+              format: date-time
+            errorCode:
+              type: [string, 'null']
+            errorMessage:
+              type: [string, 'null']
+        geminiCallCount:
+          description: 數位分身這支短片已呼叫 Gemini 的次數，上限 `SHORT_SCRIPT_MAX_CALLS`。
+          type: integer
+          minimum: 0
         createdBy:
           anyOf:
             - $ref: '#/components/schemas/ObjectId'
@@ -12184,6 +12399,8 @@ components:
           format: date-time
     ShortScriptCreateRequest:
       type: object
+      required:
+        - productionMode
       properties:
         productionMode:
           $ref: '#/components/schemas/ShortScriptProductionMode'
@@ -12199,6 +12416,8 @@ components:
         decision:
           type: string
           enum:
+            - approve_script
+            - withdraw_approval
             - request_changes
             - dismiss
             - restore
@@ -12208,6 +12427,26 @@ components:
           type: string
         feedbackType:
           $ref: '#/components/schemas/ShortScriptFeedbackType'
+    ShortScriptShotEditRequest:
+      description: 至少提供一個欄位。只給口白或字幕時，另一個沿用目前內容。
+      type: object
+      properties:
+        narration:
+          type: string
+          maxLength: 80
+        subtitle:
+          type: string
+          maxLength: 20
+        removed:
+          description: "`true` 移除這一句（留在原位、不出現在影片），`false` 加回。"
+          type: boolean
+    ShortScriptShotRewriteRequest:
+      type: object
+      properties:
+        note:
+          description: 老師的修改意見（選填），最多 300 字。
+          type: string
+          maxLength: 300
     ShortScriptAssetUploadRequest:
       description: 依腳本上傳成品影片的 multipart 欄位；multipart 欄位皆以字串傳送。
       type: object
