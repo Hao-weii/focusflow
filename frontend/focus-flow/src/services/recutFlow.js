@@ -339,7 +339,7 @@ const ERROR_TEXT = {
   RECUT_SYNTHETIC_VOICE_NOT_READY: '合成語音還沒開放，請改用老師原音。',
   RECUT_CONSENT_TERMS_OUTDATED: '條款已更新，請重新閱讀後確認。',
   RECUT_CONSENT_WITHDRAWAL_PENDING: '還有下架工作沒完成，請先處理。',
-  RECUT_TEXT_OVERFLOW: '圖卡文字太長放不下。移除或換掉較長的句子，確定修改後再製作。',
+    RECUT_TEXT_OVERFLOW: '系統自動調整圖卡版面後仍無法完整顯示文字，請聯絡管理員檢查。已核准的講稿會保留。',
   RECUT_RENDER_AUDIO_LOWERED: '製作時聲音處理異常，已通知管理員檢查，重新製作也會失敗。',
   RECUT_RENDER_CHECK_FAILED: '影片沒有通過聲音或長度檢查，已通知管理員檢查。',
   RECUT_COMPLETION_FAILED: '影片做好了但無法存檔，請重新製作。',
@@ -392,7 +392,7 @@ export function recutTaskFailureText(error) {
 }
 
 // 渲染失敗的固定類錯誤，重送也不會成功，不提供「再製作一次」。
-// RECUT_TEXT_OVERFLOW 要先改講稿；聲音異常與檢查不通過需要管理員處理。
+// RECUT_TEXT_OVERFLOW 已用完自動版面修復；仍失敗時需要管理員處理。
 export function isFixedRenderFailure(code) {
   return ['RECUT_TEXT_OVERFLOW', 'RECUT_RENDER_AUDIO_LOWERED', 'RECUT_RENDER_CHECK_FAILED'].includes(code);
 }

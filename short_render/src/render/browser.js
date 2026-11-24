@@ -31,8 +31,8 @@ async function ensureFontLoaded({ stageDir, browserExecutable, launch, signal, e
       await window.__recutReady;
       return { font: window.__recutFontLoaded === true, fit: window.__recutTextFit || [] };
     });
-    // Same page, font and layout as the render: a card whose text still spills out
-    // at the minimum zoom is a fixed defect, not a retryable font problem.
+    // The page has already tried scaling and reflowing the approved content.
+    // Refuse only an exhausted layout repair; rerunning unchanged HTML cannot help.
     const overflowing = (result?.fit || []).filter((card) => card && card.overflow);
     if (overflowing.length) throw Object.assign(new Error(`RECUT_TEXT_OVERFLOW: ${overflowing.map((card) => `${card.id} ${JSON.stringify(card.overflow)}`).join('; ')}`), { code: 'RECUT_TEXT_OVERFLOW' });
     return typeof result === 'boolean' ? result : result?.font === true;
