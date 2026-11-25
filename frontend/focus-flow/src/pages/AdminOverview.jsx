@@ -138,31 +138,65 @@ export default function AdminOverview({ onNav }) {
         </div>
       </div>
 
-      <section className="card" aria-labelledby="youtube-preview-title" style={{ padding: 20, marginTop: 12 }}>
-        <h2 id="youtube-preview-title" style={{ fontSize: 15, margin: '0 0 12px', color: '#fff' }}>YouTube 開關與 7 天內到期原片</h2>
-        {!systemStatus && !systemStatusError && <p>讀取中...</p>}
-        {(systemStatusError || systemStatus?.youtubeLifecycle?.error) && <p role="alert">無法讀取 YouTube 設定與清理預告，請稍後重新整理。狀態未知。</p>}
-        {systemStatus?.youtubeLifecycle?.switches?.map(sw => {
-          const state = describeSwitch(sw);
-          return <div key={sw.key} data-overview-switch={sw.key} style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', margin: '1em 0' }}>
-            <strong>{state.label}：{state.effective ? '已啟用' : '未啟用'}</strong> · {state.note}
-            {state.techInfo && <details style={{ fontSize: 12, marginTop: 4 }}><summary style={{ cursor: 'pointer' }}>技術資訊</summary>{state.techInfo}</details>}
-          </div>;
-        })}
+      {/* YouTube 開關與到期原片：與上方「系統服務」同一套層級——卡片標題、列名稱（白）、說明（小、淡）、狀態徽章。
+          左欄列四個開關，右欄是 7 天內到期原片的摘要與清單；手機改成上下排列。 */}
+      <section className="card" aria-labelledby="youtube-preview-title" style={{ padding: 22, marginTop: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <h2 id="youtube-preview-title" style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 14, fontWeight: 700, color: '#fff', margin: 0 }}>YouTube 開關與 7 天內到期原片</h2>
+          <button type="button" onClick={() => onNav('youtubeLifecycle')} style={{ fontSize: 11, color: '#F14F21', cursor: 'pointer', background: 'none', border: 0, padding: 0 }}>管理 →</button>
+        </div>
+        {!systemStatus && !systemStatusError && <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.35)' }}>讀取中...</div>}
+        {(systemStatusError || systemStatus?.youtubeLifecycle?.error) && (
+          <div role="alert" style={{ fontSize: 12, color: '#f87171' }}>無法讀取 YouTube 設定與清理預告，請稍後重新整理。狀態未知。</div>
+        )}
         {systemStatus?.youtubeLifecycle && !systemStatus.youtubeLifecycle.error && (
-          <>
-            <p style={{ fontSize: 13 }}>7 天內到期原片 {systemStatus.youtubeLifecycle.upcomingCleanupCount} 支（共 {formatBytes(systemStatus.youtubeLifecycle.upcomingCleanupBytes)}）。清單是目前估算，實際清理仍會重新檢查。</p>
-            {systemStatus.youtubeLifecycle.upcomingCleanupItems?.length ? (
-              <div className="ff-tbl-wrap"><table className="ff-tbl" aria-label="7 天內到期清理清單">
-                <thead><tr><th>名稱／課程</th><th>類型</th><th>容量</th><th>到期時間</th><th>原因</th></tr></thead>
-                <tbody>{systemStatus.youtubeLifecycle.upcomingCleanupItems.map(item => <tr key={`${item.kind}:${item.id}`}>
-                  <td>{item.title}<div>{item.courseTitle || '—'}</div></td><td>{KIND_LABELS[item.kind] || item.kind}</td>
-                  <td>{formatBytes(item.sizeBytes)}</td><td>{item.eligibleAt ? new Date(item.eligibleAt).toLocaleString('zh-TW', { hour12: false }) : '—'}</td>
-                  <td>{CLEANUP_REASON_LABELS[item.reason] || item.reason}</td>
-                </tr>)}</tbody>
-              </table></div>
-            ) : <p>7 天內沒有到期的原片。</p>}
-          </>
+          <div className="ff-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 28px', alignItems: 'start' }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.06em', color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>功能開關</div>
+              {(systemStatus.youtubeLifecycle.switches || []).map(sw => {
+                const state = describeSwitch(sw);
+                return (
+                  <div key={sw.key} data-overview-switch={sw.key} style={{ padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.85)' }}>{state.label}</div>
+                        <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 2 }}>{state.note}</div>
+                      </div>
+                      <span className={`badge ${state.effective ? 'bg' : 'bb'}`} style={{ flexShrink: 0 }}>{state.effective ? '已啟用' : '未啟用'}</span>
+                    </div>
+                    {state.techInfo && (
+                      <details style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 6 }}>
+                        <summary style={{ cursor: 'pointer' }}>技術資訊</summary>
+                        <div style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{state.techInfo}</div>
+                      </details>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.06em', color: 'rgba(255,255,255,0.4)', marginBottom: 8 }}>7 天內到期原片</div>
+              <div style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 22, fontWeight: 700, color: systemStatus.youtubeLifecycle.upcomingCleanupCount ? '#facc15' : '#fff' }}>
+                    {systemStatus.youtubeLifecycle.upcomingCleanupCount} 支
+                  </span>
+                  <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>共 {formatBytes(systemStatus.youtubeLifecycle.upcomingCleanupBytes)}</span>
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 4, lineHeight: 1.6 }}>清單是目前估算，實際清理仍會重新檢查。</div>
+              </div>
+              {systemStatus.youtubeLifecycle.upcomingCleanupItems?.length ? (
+                <div className="ff-tbl-wrap" style={{ marginTop: 10 }}><table className="ff-tbl" aria-label="7 天內到期清理清單">
+                  <thead><tr><th>名稱／課程</th><th>類型</th><th>容量</th><th>到期時間</th><th>原因</th></tr></thead>
+                  <tbody>{systemStatus.youtubeLifecycle.upcomingCleanupItems.map(item => <tr key={`${item.kind}:${item.id}`}>
+                    <td>{item.title}<div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{item.courseTitle || '—'}</div></td><td>{KIND_LABELS[item.kind] || item.kind}</td>
+                    <td>{formatBytes(item.sizeBytes)}</td><td>{item.eligibleAt ? new Date(item.eligibleAt).toLocaleString('zh-TW', { hour12: false }) : '—'}</td>
+                    <td>{CLEANUP_REASON_LABELS[item.reason] || item.reason}</td>
+                  </tr>)}</tbody>
+                </table></div>
+              ) : <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)', marginTop: 10 }}>7 天內沒有到期的原片。</div>}
+            </div>
+          </div>
         )}
       </section>
 

@@ -126,7 +126,7 @@ export default function AdminVideos() {
                   <td style={{ whiteSpace: 'nowrap' }}>
                     {getVideoSourceState(v).showReprocess && (
                       <button onClick={() => setReprocessing(v)} disabled={getVideoSourceState(v).reprocessDisabled}
-                        title={getVideoSourceState(v).reprocessHint} className="btn-secondary" style={{ marginRight: 6, padding: '5px 10px', fontSize: 11 }}>重新處理</button>
+                        title={getVideoSourceState(v).reprocessHint} className="btn-secondary" style={{ marginRight: 6, padding: '5px 10px', fontSize: 11, borderRadius: 8 }}>重新處理</button>
                     )}
                     {getVideoSourceState(v).canRestore && (
                       <button

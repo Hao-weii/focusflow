@@ -4,6 +4,7 @@ import { Ic } from './Icons';
 import { apiFetch, getUser } from '../api';
 import { getDisplayName } from '../utils/userDisplay';
 import { requestOpenScript } from '../utils/scriptDeepLink';
+import { addBroadcastHistory, readBroadcastHistory } from '../utils/broadcastHistory';
 import {
   notificationTargetLabel,
   requestOpenQuarantine,
@@ -98,6 +99,9 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
   const [broadcastUrgent, setBroadcastUrgent] = useState(false);
   const [broadcastSending, setBroadcastSending] = useState(false);
   const [broadcastFeedback, setBroadcastFeedback] = useState('');
+  // 管理員在通知框內切換：通知、發布公告、已發布。其他角色只有通知，不顯示切換列。
+  const [notifTab, setNotifTab] = useState('inbox');
+  const [sentHistory, setSentHistory] = useState([]);
   const [avatarUrl, setAvatarUrl] = useState(null);
 
   const bellRef = useRef(null);
@@ -237,6 +241,8 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
     setNotifRect(bellRef.current?.getBoundingClientRect() || null);
     if (!notifOpen) {
       void loadNotifications();
+      setNotifTab('inbox');
+      if (user.role === 'admin') setSentHistory(readBroadcastHistory(user.id));
     }
     setNotifOpen((v) => !v);
   }
@@ -363,10 +369,13 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
           urgent: broadcastUrgent,
         }),
       });
+      setSentHistory(addBroadcastHistory(user.id, {
+        title: titleValue, content: contentValue, urgent: broadcastUrgent, recipientCount: res.data.recipientCount,
+      }));
       setBroadcastTitle('');
       setBroadcastContent('');
       setBroadcastUrgent(false);
-      setBroadcastFeedback(`公告已送出給 ${res.data.recipientCount} 位學生。`);
+      setBroadcastFeedback(`公告已送出給 ${res.data.recipientCount} 位學生，可在「已發布」查看。`);
     } catch (error) {
       setBroadcastFeedback(error.message || '公告發送失敗，請稍後再試。');
     } finally {
@@ -420,7 +429,7 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
           <div style={{ padding: '16px 18px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
               <span style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 14, fontWeight: 700, color: '#18181b' }}>通知</span>
               {/* With nothing unread, show a status label instead of a dead-looking button. */}
-              {unreadCount === 0 && !markAllPending ? (
+              {notifTab !== 'inbox' ? null : unreadCount === 0 && !markAllPending ? (
                 <span style={{ fontSize: 11.5, color: 'rgba(0,0,0,0.4)', fontFamily: "'Noto Sans TC',sans-serif" }}>
                   {notifications.length ? '已全部讀取' : ''}
                 </span>
@@ -436,8 +445,18 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
             </div>
 
             {user.role === 'admin' && (
-              <form onSubmit={sendBroadcast} style={{ padding: '12px 18px', borderBottom: '1px solid rgba(0,0,0,0.08)', display: 'grid', gap: 8 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#18181b' }}>發送系統公告</div>
+              <div className="notif-tabs" role="tablist" aria-label="通知分頁">
+                {[['inbox', '通知', unreadCount], ['compose', '發布公告', 0], ['sent', '已發布', sentHistory.length]].map(([key, label, count]) => (
+                  <button key={key} type="button" role="tab" aria-selected={notifTab === key} onClick={() => setNotifTab(key)}>
+                    {label}{count > 0 && <span className="notif-tab-count">{count > 99 ? '99+' : count}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {user.role === 'admin' && notifTab === 'compose' && (
+              <form onSubmit={sendBroadcast} style={{ padding: '14px 18px 16px', display: 'grid', gap: 8 }}>
+                <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'rgba(0,0,0,0.5)' }}>公告會送給所有啟用中的學生。</div>
                 <input
                   value={broadcastTitle}
                   onChange={(event) => setBroadcastTitle(event.target.value)}
@@ -449,7 +468,7 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
                   value={broadcastContent}
                   onChange={(event) => setBroadcastContent(event.target.value)}
                   maxLength={2000}
-                  rows={3}
+                  rows={6}
                   placeholder="公告內容"
                   style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', border: '1px solid rgba(0,0,0,0.14)', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: '#18181b', background: '#fff', fontFamily: "'Noto Sans TC',sans-serif" }}
                 />
@@ -476,11 +495,34 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
               </form>
             )}
 
-            {notificationError && (
+            {user.role === 'admin' && notifTab === 'sent' && (
+              <div className="scrl" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                <div style={{ padding: '10px 18px', fontSize: 11, lineHeight: 1.5, color: 'rgba(0,0,0,0.45)', background: 'rgba(0,0,0,0.03)' }}>
+                  只列出在這台裝置發布的公告，換裝置或清除瀏覽器資料後不會顯示。
+                </div>
+                {sentHistory.length === 0 ? (
+                  <div style={{ padding: '24px 18px', fontSize: 12.5, color: 'rgba(0,0,0,0.4)', textAlign: 'center' }}>還沒有發布過公告</div>
+                ) : sentHistory.map((item) => (
+                  <div key={item.id} style={{ padding: '12px 18px', borderBottom: '1px solid rgba(0,0,0,0.06)' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: '#18181b', overflowWrap: 'anywhere' }}>{item.title}</span>
+                      {item.urgent && <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 50, fontSize: 10.5, fontWeight: 700, background: '#fee2e2', color: '#dc2626' }}>緊急</span>}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.6)', marginTop: 4, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.content}</div>
+                    <div style={{ fontSize: 10.5, color: 'rgba(0,0,0,0.4)', marginTop: 6 }}>
+                      {formatNotificationTime(item.sentAt)}・送給 {item.recipientCount} 位學生
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {notifTab === 'inbox' && notificationError && (
               <div style={{ padding: '9px 18px', fontSize: 11.5, color: '#b91c1c', background: '#fef2f2' }}>{notificationError}</div>
             )}
 
-            <div className="scrl" style={{ maxHeight: user.role === 'admin' ? 250 : 360, overflowY: 'auto' }}>
+            {notifTab === 'inbox' && (
+            <div className="scrl" style={{ maxHeight: 360, overflowY: 'auto' }}>
               {notificationLoading ? (
                 <div style={{ padding: '24px 18px', fontSize: 12.5, color: 'rgba(0,0,0,0.4)', textAlign: 'center' }}>通知讀取中…</div>
               ) : notifications.length === 0 ? (
@@ -494,7 +536,6 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
                     style={{
                       padding: '12px 18px',
                       borderBottom: '1px solid rgba(0,0,0,0.06)',
-                      borderLeft: n.urgent ? '3px solid #dc2626' : '3px solid transparent',
                       background: n.urgent ? 'rgba(220,38,38,0.06)' : (n.read ? 'transparent' : 'rgba(241,79,33,0.05)'),
                       cursor: resolveNotificationTarget(n, user.role) || (!n.read && !pendingReadIds.has(n.id)) ? 'pointer' : 'default',
                       // Read items fade so unread ones stand out at a glance.
@@ -533,6 +574,7 @@ export default function Topbar({ user: userProp, title, sub, actions, onNav, onL
                 </div>
               )}
             </div>
+            )}
         </DropdownPanel>
       )}
 

@@ -580,6 +580,26 @@ select.ff-input { appearance: none;
 }
 .btn-primary:hover { background: #d94318; transform: translateY(-1px); box-shadow: 0 8px 24px rgba(241, 79, 33, 0.35); }
 
+/* 次要按鈕（取消、重新處理）：透明底細框，與 .btn-primary 搭配；先前沒有定義，按鈕會落回瀏覽器預設的白色樣式。 */
+.btn-secondary {
+  background: transparent;
+  color: rgba(255,255,255,0.86);
+  border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 50px;
+  padding: 10px 22px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.btn-secondary:hover:not(:disabled) { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.4); color: #fff; }
+.btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+
 /* Secondary/outline pairing for .btn-primary: same shape, border/text only. */
 .btn-outline {
   background: transparent;
@@ -2253,3 +2273,12 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .qa-course-faqs { margin-top: 18px; }
 .qa-course-faqs > span { display: block; font-size: 12px; color: rgba(255,255,255,.5); }
 .qa-course-faqs .qa-starter-questions { margin-top: 8px; }
+
+/* 通知框（管理員）：通知／發布公告／已發布切換列，底線標示目前分頁。 */
+/* 三個分頁平均分配整列寬度。 */
+.notif-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0; border-bottom: 1px solid rgba(0,0,0,0.08); }
+.notif-tabs button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 8px; border: 0; background: none; color: rgba(0,0,0,0.5); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
+.notif-tabs button:hover { color: #18181b; }
+.notif-tabs button[aria-selected="true"] { color: #18181b; box-shadow: inset 0 -2px 0 #F14F21; }
+.notif-tab-count { min-width: 18px; padding: 0 5px; border-radius: 50px; background: rgba(0,0,0,0.07); font-size: 10.5px; line-height: 18px; text-align: center; color: rgba(0,0,0,0.6); }
+.notif-tabs button[aria-selected="true"] .notif-tab-count { background: rgba(241,79,33,0.14); color: #F14F21; }
