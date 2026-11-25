@@ -4578,6 +4578,74 @@ paths:
           $ref: '#/components/responses/ShortAssetNotFoundError'
         '409':
           $ref: '#/components/responses/ShortAssetReviewConflictError'
+  /api/v1/shorts/{shortAssetId}/unpublish:
+    post:
+      tags: [Shorts]
+      summary: 下架單支已上架短影片
+      description: |
+        授課教師或管理員可下架指定成品。站內先封存資產，學生短片牆隨即停止列出。
+        保留審核、授權、原有上架時間與影片檔。`expectedGenerationVersion` 取自教師的成品查詢。
+        系統只對有站內上傳紀錄、且核對為系統頻道所有的 YouTube 影片變更隱私。
+        結果為 `action_required` 時站內已下架，可用相同成品及版次重試 YouTube 操作，外部影片請由頻道持有人處理。
+      operationId: unpublishShortAsset
+      parameters:
+        - name: shortAssetId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedGenerationVersion]
+              properties:
+                expectedGenerationVersion:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 已從學生短片牆移除，YouTube 結果另列。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [asset, studentFeed, youtube]
+                    properties:
+                      asset:
+                        $ref: '#/components/schemas/ShortAssetReviewItem'
+                      studentFeed:
+                        type: string
+                        const: removed
+                      youtube:
+                        type: string
+                        enum: [private, action_required, not_linked]
+                        description: 已讀回私人狀態、需重試或人工處理，或沒有連結影片。
+        '400':
+          description: 短片 ID 或成品版次格式錯誤。
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ShortAssetReviewForbiddenError'
+        '404':
+          $ref: '#/components/responses/ShortAssetNotFoundError'
+        '409':
+          description: 狀態不允許下架、版次已變更，或清理／狀態變更正在進行。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/youtube/shorts:
     get:
       tags:
@@ -9494,6 +9562,12 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/ShortAssetLifecycleStatus'
+        archivedAt:
+          type: [string, 'null']
+          format: date-time
+        archiveReason:
+          type: [string, 'null']
+          description: 手動下架時為 manual_unpublish。
         reviewStatus:
           $ref: '#/components/schemas/ShortAssetReviewStatus'
         reviewedBy:
@@ -12510,6 +12584,12 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/ShortAssetLifecycleStatus'
+        archivedAt:
+          type: [string, 'null']
+          format: date-time
+        archiveReason:
+          type: [string, 'null']
+          description: 手動下架時為 manual_unpublish。
         reviewStatus:
           $ref: '#/components/schemas/ShortAssetReviewStatus'
         generationVersion:

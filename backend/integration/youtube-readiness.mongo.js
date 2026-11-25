@@ -8,6 +8,7 @@ const path = require('node:path');
 const mongoose = require('mongoose');
 const { openIsolatedYouTubeMongo } = require('./helpers/isolatedYouTubeMongo');
 const Video = require('../src/models/video.model');
+const ShortAsset = require('../src/models/shortAsset.model');
 const Setting = require('../src/models/runtimeSetting.model');
 const remote = require('../src/services/youtubeRemoteState.service');
 const upload = require('../src/services/youtubeUpload.service');
@@ -16,7 +17,7 @@ const lifecycle = require('../src/services/youtubeLifecycle.service');
 const uri = process.env.YOUTUBE_TEST_MONGODB_URI;
 const NOW = new Date('2026-10-29T04:00:00Z');
 let isolated; let db; let root;
-const collections = ['videos', 'shortassets', 'runtimesettings', 'users', 'notifications', 'youtubebackups'];
+const collections = ['videos', 'shortassets', 'runtimesettings', 'users', 'notifications', 'youtubebackups', 'courses'];
 const adminId = new mongoose.Types.ObjectId();
 
 async function add(fields = {}) {
@@ -76,6 +77,36 @@ it('QB-M1 legacy missing fields preserve CAS and record actual private readback'
   assert.equal(saved.youtubeUpload.remoteState, 'blocked');
   assert.equal(saved.youtubeUpload.privacyIncidents.at(-1).result, 'confirmed');
   assert.equal(saved.youtubeUpload.attemptId, undefined);
+});
+
+it('manual unpublish archives an older generation in Mongo and records a confirmed YouTube privacy change', async () => {
+  const courseId = new mongoose.Types.ObjectId();
+  const assetId = new mongoose.Types.ObjectId();
+  const user = { id: String(adminId), role: 'admin' };
+  await db.collection('courses').insertOne({ _id: courseId, title: 'Isolated course', teacherId: adminId });
+  await db.collection('shortassets').insertOne({
+    _id: assetId, courseId, title: 'Isolated short', status: 'published', reviewStatus: 'approved',
+    publishedAt: NOW, youtubeVideoId: 'owned-short', youtubePrivacyStatus: 'unlisted', youtubeAvailability: 'playable',
+    youtubeUpload: { status: 'uploaded', remoteState: 'ready' },
+  });
+  const previousFetch = global.fetch;
+  const api = fake();
+  global.fetch = api.fetchImpl;
+  try {
+    const { unpublishShortAsset } = require('../src/services/shortAsset.service');
+    const input = { assetId: String(assetId), user, expectedGenerationVersion: 1 };
+    const result = await unpublishShortAsset(input);
+    assert.equal(result.studentFeed, 'removed');
+    assert.equal(result.youtube, 'private');
+    assert.equal((await unpublishShortAsset(input)).youtube, 'private');
+    const saved = await ShortAsset.findById(assetId).lean();
+    assert.equal(saved.status, 'archived');
+    assert.equal(saved.archiveReason, 'manual_unpublish');
+    assert.equal(saved.reviewStatus, 'approved');
+    assert.equal(saved.publishedAt.toISOString(), NOW.toISOString());
+    assert.equal(saved.youtubeUpload.privacyIncidents.at(-1).action, 'unpublish_private');
+    assert.equal(api.calls.filter((call) => call.method === 'PUT').length, 1);
+  } finally { global.fetch = previousFetch; }
 });
 
 it('QB-M2 query failure neither authorizes cleanup nor changes ready, bad readback retains source', async () => {

@@ -1,5 +1,11 @@
 # FocusFlow 目前狀態
 
+## 2026-11-25 單支短影片下架 API
+
+授課教師及管理員可用 `POST /api/v1/shorts/{shortAssetId}/unpublish`（帶 `expectedGenerationVersion`）封存已上架成品。學生短片牆隨即移除，保留成品、原上架時間、授權及審核紀錄。系統確認自家 YouTube 頻道所有權後轉為私人並讀回結果。外部影片或轉私人失敗時回傳 `action_required`，站內仍維持下架。前端接手可從成品的 `status` 與 `archiveReason` 辨識已下架，製作流程的歷史狀態仍保留。
+
+驗收範圍包含本機 API、學生清單及隔離 MongoDB。YouTube 使用測試替身。正式站未對既有成品執行下架，前端入口另行串接。見 [API 契約](../backend/docs/openapi.yaml)與[產品決策 UX-30](04_Features/Short_Video/decisions.md)。
+
 ## 2026-11-24 數位分身「依據」跳到原片時間、取消產生與前端收尾（dev，未部署）
 
 同樣只在 `dev`、待 Weihao 確認：

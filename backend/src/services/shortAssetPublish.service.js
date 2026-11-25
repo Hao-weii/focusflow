@@ -516,6 +516,8 @@ function toTeacherAsset(asset) {
     title: asset.title,
     description: asset.description || '',
     status: asset.status,
+    archivedAt: asset.archivedAt || null,
+    archiveReason: asset.archiveReason || null,
     reviewStatus: asset.reviewStatus || SHORT_ASSET_REVIEW_STATUSES.PENDING,
     generationVersion: Number(asset.generationVersion || 1),
     reviewedGenerationVersion: asset.reviewedGenerationVersion ?? null,

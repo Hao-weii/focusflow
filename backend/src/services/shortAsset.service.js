@@ -14,6 +14,7 @@ const {
   SHORT_ASSET_REVIEW_STATUSES,
   SHORT_ASSET_REVIEW_STATUS_VALUES,
   SHORT_ASSET_STATUSES,
+  SHORT_ASSET_UNPUBLISH_REASON,
   USER_ROLES,
   YOUTUBE_AVAILABILITIES,
 } = require('../constants/enums');
@@ -152,6 +153,7 @@ function buildLegacyAwareReviewCasFilter(assetId, expectedGenerationVersion) {
 
   return {
     _id: assetId,
+    status: { $ne: SHORT_ASSET_STATUSES.ARCHIVED },
     $and: [
       generationFilter,
       {
@@ -200,6 +202,8 @@ function toReviewAsset(asset, course = null) {
     title: asset.title,
     description: asset.description || '',
     status: asset.status,
+    archivedAt: toIsoOrNull(asset.archivedAt),
+    archiveReason: asset.archiveReason || null,
     reviewStatus: asset.reviewStatus || SHORT_ASSET_REVIEW_STATUSES.PENDING,
     reviewedBy: asset.reviewedBy ? String(asset.reviewedBy) : null,
     reviewedAt: toIsoOrNull(asset.reviewedAt),
@@ -320,6 +324,9 @@ async function updateShortAssetOwned(assetId, patch) {
   const existing = await ShortAsset.findById(assetId).lean();
   if (!existing) throw new AppError('Short asset not found.', 404, 'SHORT_ASSET_NOT_FOUND');
   const fields = pickFields(patch, UPDATE_FIELDS);
+  if (existing.status === SHORT_ASSET_STATUSES.ARCHIVED && fields.status !== undefined && fields.status !== existing.status) {
+    throw new AppError('Archived short assets cannot change publication status.', 409, 'SHORT_ASSET_REVIEW_CONFLICT');
+  }
   if (fields.filePath !== undefined && fields.filePath !== existing.filePath) {
     throw new AppError('Replace the short source through regeneration.', 409, 'SHORT_ASSET_REVIEW_CONFLICT');
   }
@@ -350,7 +357,7 @@ async function updateShortAssetOwned(assetId, patch) {
       }
       : { _id: assetId, ...NO_CLEANUP_INTENT,
         ...(fields.status === SHORT_ASSET_STATUSES.DRAFT ? { 'youtubeUpload.localCleanupAt': null } : {}),
-        $and: observedFields(existing, ['generationVersion', 'filePath', 'youtubeUpload.attemptId']),
+        $and: observedFields(existing, ['status', 'generationVersion', 'filePath', 'youtubeUpload.attemptId']),
       },
     update,
     { new: true, runValidators: true },
@@ -622,6 +629,9 @@ async function recordShortAssetRegenerationOwned(assetId, patch = {}) {
   if (!existing) throw new AppError('Short asset not found.', 404, 'SHORT_ASSET_NOT_FOUND');
 
   const fields = pickFields(patch, REGENERATION_FIELDS);
+  if (existing.status === SHORT_ASSET_STATUSES.ARCHIVED) {
+    throw new AppError('Archived short assets cannot be regenerated.', 409, 'SHORT_ASSET_REVIEW_CONFLICT');
+  }
   const nextGenerationVersion = normalizeGenerationVersion(existing.generationVersion) + 1;
   // Backfill the old generation's reservation before moving away from it.
   // Missing youtubeVideoId in a regeneration means a new, unuploaded source.
@@ -649,7 +659,8 @@ async function recordShortAssetRegenerationOwned(assetId, patch = {}) {
   }
 
   const updated = await ShortAsset.findOneAndUpdate(
-    { _id: assetId, ...NO_CLEANUP_INTENT, 'youtubeUpload.status': { $ne: 'uploading' }, $and: observedFields(existing, ['generationVersion', 'filePath', 'youtubeUpload.attemptId']) },
+    { _id: assetId, status: { $ne: SHORT_ASSET_STATUSES.ARCHIVED }, ...NO_CLEANUP_INTENT, 'youtubeUpload.status': { $ne: 'uploading' },
+      $and: observedFields(existing, ['generationVersion', 'filePath', 'youtubeUpload.attemptId']) },
     update,
     { new: true, runValidators: true },
   );
@@ -814,6 +825,61 @@ function acquireStatusMutation(ids) {
   if (!release) throw new AppError('Short asset cleanup or lifecycle update is running.', 409, 'SHORT_ASSET_REVIEW_CONFLICT');
   return release;
 }
+
+async function unpublishShortAsset({ assetId, user, expectedGenerationVersion }) {
+  assertObjectId(assetId, 'short asset');
+  if (!Number.isSafeInteger(expectedGenerationVersion) || expectedGenerationVersion < 1) {
+    throw new AppError('expectedGenerationVersion must be a positive integer.', 400, 'VALIDATION_ERROR');
+  }
+
+  const release = acquireStatusMutation([assetId]);
+  try {
+    let asset = await ShortAsset.findById(assetId).lean();
+    if (!asset) throw new AppError('Short asset not found.', 404, 'SHORT_ASSET_NOT_FOUND');
+    const course = await assertReviewAccess(asset, user);
+    if (normalizeGenerationVersion(asset.generationVersion) !== expectedGenerationVersion) {
+      throw new AppError('The short asset generation changed. Reload before unpublishing.', 409, 'SHORT_ASSET_REVIEW_STALE');
+    }
+
+    if (asset.status === SHORT_ASSET_STATUSES.PUBLISHED) {
+      const update = ShortAsset.findOneAndUpdate({
+        _id: assetId, status: SHORT_ASSET_STATUSES.PUBLISHED, ...NO_CLEANUP_INTENT,
+        $and: observedFields(asset, ['generationVersion', 'youtubeVideoId']),
+      }, {
+        $set: {
+          status: SHORT_ASSET_STATUSES.ARCHIVED,
+          statusBeforeArchive: SHORT_ASSET_STATUSES.PUBLISHED,
+          archiveReason: SHORT_ASSET_UNPUBLISH_REASON,
+          archivedAt: new Date(),
+          archivedBy: user.id,
+        },
+      }, { new: true, runValidators: true });
+      asset = await (typeof update.lean === 'function' ? update.lean() : update);
+    }
+
+    if (asset?.status !== SHORT_ASSET_STATUSES.ARCHIVED || asset.archiveReason !== SHORT_ASSET_UNPUBLISH_REASON) {
+      throw new AppError('Only published short assets can be unpublished.', 409, 'SHORT_ASSET_UNPUBLISH_CONFLICT');
+    }
+
+    let youtube = 'not_linked';
+    if (asset.youtubeVideoId) {
+      youtube = 'action_required';
+      if (asset.youtubeUpload?.status === 'uploaded') {
+        // The privacy service verifies channel ownership and reads back the
+        // remote state. A remote failure never rolls back the local archive.
+        try {
+          const { privatizeUnpublishedShortAsset } = require('./youtubeRemoteState.service');
+          asset = await privatizeUnpublishedShortAsset({ item: asset, actor: user.id });
+          youtube = 'private';
+        } catch (error) {
+          require('../utils/logger').warn('short_asset.unpublish_privacy_pending', { assetId, code: error?.code || 'UNKNOWN' });
+        }
+      }
+    }
+
+    return { asset: toReviewAsset(asset, course), studentFeed: 'removed', youtube };
+  } finally { release(); }
+}
 // 審核仍可在 bytes 上傳中完成（DR-21），但不能在清理的最後設定 await 間改成草稿。
 async function reviewShortAsset(options) {
   const release = acquireStatusMutation([options.assetId]);
@@ -878,6 +944,7 @@ module.exports = {
   getReviewShortAsset,
   listReviewShortAssets,
   listStudentShorts,
+  unpublishShortAsset,
   normalizeLimit,
   normalizeReviewReasons,
   recordShortAssetRegeneration,
