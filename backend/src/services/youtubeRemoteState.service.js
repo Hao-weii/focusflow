@@ -4,6 +4,7 @@ const ShortAsset = require('../models/shortAsset.model');
 const RuntimeSetting = require('../models/runtimeSetting.model');
 const AppError = require('../utils/appError');
 const logger = require('../utils/logger');
+const { SHORT_ASSET_UNPUBLISH_REASON } = require('../constants/enums');
 const { inspectLocalUploadFile } = require('../utils/localVideoSource');
 const { observedField, observedFields } = require('./youtubeWorkOwnership.service');
 const { isYouTubeLifecycleSwitchEnabled } = require('./youtubeLifecycleSettings.service');
@@ -35,7 +36,9 @@ async function updateItem(kind, filter, update) {
 function getExpectedPrivacyStatuses(kind, item = {}) {
   modelFor(kind);
   if (kind === 'video') return item.deletedAt ? [] : ['unlisted'];
-  if (item.status === 'archived') return ['unlisted', 'private'];
+  if (item.status === 'archived') {
+    return item.archiveReason === SHORT_ASSET_UNPUBLISH_REASON ? ['private'] : ['unlisted', 'private'];
+  }
   if (item.reviewStatus === 'rejected') return ['private'];
   return ['unlisted'];
 }
@@ -325,10 +328,12 @@ async function handlePublicPrivacy({ kind, item, remote, now = new Date(), fetch
   await notify({ kind, item, reason: 'privacy_public', detectedAt: incident.detectedAt, urgent: true });
   if (!(await isYouTubeLifecycleSwitchEnabled('privacy_guard')) || !retryDue(item, now)) return item;
   if (!getExpectedPrivacyStatuses(kind, item).length) return item;
-  return changePrivacy({ kind, item, remote, privacyStatus: 'private', actor: 'system', now, fetchImpl, automatic: true });
+  return changePrivacy({ kind, item, remote, privacyStatus: 'private', actor: 'system', now, fetchImpl, action: 'auto_private' });
 }
 
-async function changePrivacy({ kind, item, remote, privacyStatus, actor, now, fetchImpl, automatic = false }) {
+async function changePrivacy({ kind, item, remote, privacyStatus, actor, now, fetchImpl, action = 'restore_unlisted' }) {
+  const automatic = action === 'auto_private';
+  const unpublishing = action === 'unpublish_private';
   const ownerToken = randomUUID();
   const acquired = await mutateGuard((guard) => {
     if (new Date(guard.quotaUntil || 0) > now || new Date(guard.leaseUntil || 0) > now) return null;
@@ -356,10 +361,12 @@ async function changePrivacy({ kind, item, remote, privacyStatus, actor, now, fe
       const current = await modelFor(kind).findById(item._id).lean();
       if (!current || current.youtubeVideoId !== item.youtubeVideoId || current.youtubeUpload?.status !== 'uploaded'
         || !getExpectedPrivacyStatuses(kind, current).length
-        || (!automatic && getExpectedPrivacyStatuses(kind, current).join(',') !== 'unlisted')
+        || (unpublishing && (current.status !== 'archived' || current.archiveReason !== SHORT_ASSET_UNPUBLISH_REASON))
+        || (action === 'restore_unlisted' && getExpectedPrivacyStatuses(kind, current).join(',') !== 'unlisted')
         || current.youtubeUpload.attemptId !== item.youtubeUpload.attemptId
         || Number(current.generationVersion || 1) !== Number(item.generationVersion || 1)) { result = 'state_changed'; return; }
       if (automatic && !(await isYouTubeLifecycleSwitchEnabled('privacy_guard'))) { result = 'disabled'; return; }
+      if (unpublishing && observed === 'private') { result = 'confirmed'; return; }
       // Reserve immediately before the videos.update. Failed/ambiguous sends
       // count too, and all processes use the same atomic value CAS.
       const claimed = await mutateGuard((guard) => {
@@ -385,15 +392,23 @@ async function changePrivacy({ kind, item, remote, privacyStatus, actor, now, fe
     if (automatic) return item;
     throw new AppError('Privacy changes are temporarily deferred.', 409, 'YOUTUBE_PRIVACY_DEFERRED');
   }
-  const incident = { detectedAt: now, observed: initiallyObserved, action: automatic ? 'auto_private' : 'restore_unlisted', result, actor: String(actor || 'system') };
+  const incident = { detectedAt: now, observed: initiallyObserved, action, result, actor: String(actor || 'system') };
   let updated = await appendIncident(kind, item, incident) || item;
   if (result === 'confirmed') {
     updated = await updateItem(kind, { _id: item._id,
       $and: observedFields(item, ['youtubeVideoId', 'generationVersion', 'youtubeUpload.attemptId']) },
-    { $set: { [kind === 'video' ? 'youtubeUpload.privacyStatus' : 'youtubePrivacyStatus']: observed } }) || updated;
+    { $set: { [kind === 'video' ? 'youtubeUpload.privacyStatus' : 'youtubePrivacyStatus']: observed,
+      ...(unpublishing ? { youtubeAvailability: 'unavailable', lastCheckedAt: now } : {}) } }) || updated;
   }
   if (!automatic && result !== 'confirmed') throw new AppError('YouTube privacy readback could not be confirmed.', 502, 'YOUTUBE_PRIVACY_NOT_CONFIRMED');
   return updated;
+}
+
+async function privatizeUnpublishedShortAsset({ item, actor, fetchImpl = global.fetch, now = new Date() }) {
+  if (item.status !== 'archived' || item.archiveReason !== SHORT_ASSET_UNPUBLISH_REASON) {
+    throw new AppError('Short asset is not manually unpublished.', 409, 'SHORT_ASSET_UNPUBLISH_CONFLICT');
+  }
+  return changePrivacy({ kind: 'short_asset', item, privacyStatus: 'private', actor, now, fetchImpl, action: 'unpublish_private' });
 }
 
 async function restoreUnlisted({ kind, id, actor, fetchImpl = global.fetch, now = new Date() } = {}) {
@@ -433,5 +448,5 @@ async function verifyRemoteReadyForCleanup({ kind, id, fetchImpl = global.fetch,
 
 module.exports = { RETRY_DELAYS, applyRemoteObservation, buildYouTubeRemoteStateSnapshot, checkItemRemoteState,
   checkYouTubeRemoteStates, evaluateRemoteState, fetchRemoteBatch, getExpectedPrivacyStatuses,
-  handlePublicPrivacy, nextPacificMidnight, readUploadPrivacy, restoreUnlisted, retryDue, verifyRemoteReadyForCleanup,
+  handlePublicPrivacy, nextPacificMidnight, privatizeUnpublishedShortAsset, readUploadPrivacy, restoreUnlisted, retryDue, verifyRemoteReadyForCleanup,
   startYouTubeRemoteStateScheduler, stopYouTubeRemoteStateScheduler };

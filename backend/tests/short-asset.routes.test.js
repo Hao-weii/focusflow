@@ -822,6 +822,84 @@ describe('短影片上架（WO-08）', () => {
     });
   });
 
+  describe('POST /shorts/:shortAssetId/unpublish', () => {
+    const request = (asset, token, version = 1) => jsonRequest(baseUrl, `/api/v1/shorts/${asset._id}/unpublish`, {
+      method: 'POST', token, body: { expectedGenerationVersion: version },
+    });
+    const published = (patch = {}) => addAsset({
+      status: 'published', reviewStatus: 'approved', reviewedGenerationVersion: 1,
+      publishedAt: '2026-09-09T00:00:00.000Z', youtubeAvailability: 'playable', youtubePrivacyStatus: 'unlisted',
+      youtubeVideoId: 'yt-short-1', reviewHistory: [{ generationVersion: 1, status: 'approved', reviewedBy: ids.teacher }],
+      ...patch,
+    });
+
+    it('站內下架保留審核及原有上架時間，YouTube 失敗後可原版次重試', async () => {
+      const asset = published({ courseId: ids.publishedCourse, youtubeUpload: { status: 'uploaded', remoteState: 'ready' } });
+      const token = await loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!');
+      const student = await loginAs(baseUrl, 'student@focusflow.local', 'Student123!');
+      const feed = () => jsonRequest(baseUrl, '/api/v1/youtube/shorts', { token: student });
+      assert.equal((await feed()).body.data.items.length, 1);
+
+      let privacy = 'unlisted';
+      let fail = true;
+      let writes = 0;
+      global.fetch = async (url, options = {}) => {
+        const target = String(url);
+        if (target.includes('/youtube/v3/channels')) return jsonResponse({ items: [{ id: 'own-channel' }] });
+        if (!target.includes('/youtube/v3/videos')) return originalFetch(url, options);
+        if (options.method === 'PUT') {
+          writes++;
+          if (fail) return jsonResponse({}, { status: 503 });
+          privacy = JSON.parse(options.body).status.privacyStatus;
+          return jsonResponse({ id: 'yt-short-1' });
+        }
+        return jsonResponse({ items: [{ id: 'yt-short-1', snippet: { channelId: 'own-channel' }, status: { privacyStatus: privacy } }] });
+      };
+
+      const first = await request(asset, token);
+      assert.equal(first.status, 200);
+      assert.equal(first.body.data.studentFeed, 'removed');
+      assert.equal(first.body.data.youtube, 'action_required');
+      assert.equal(first.body.data.asset.status, 'archived');
+      assert.equal(first.body.data.asset.archiveReason, 'manual_unpublish');
+      assert.equal((await feed()).body.data.items.length, 0);
+      assert.equal(asset.reviewStatus, 'approved');
+      assert.equal(asset.reviewHistory.length, 1);
+      assert.equal(asset.publishedAt, '2026-09-09T00:00:00.000Z');
+      assert.equal(asset.consentWithdrawal, undefined);
+
+      fail = false;
+      const retry = await request(asset, token);
+      assert.equal(retry.body.data.youtube, 'private');
+      assert.equal(retry.body.data.asset.archivedAt, first.body.data.asset.archivedAt);
+      assert.equal(asset.youtubePrivacyStatus, 'private');
+      assert.equal((await request(asset, token)).body.data.youtube, 'private');
+      assert.equal(writes, 2);
+    });
+
+    it('拒絕學生、其他教師、過期版次與未上架成品；管理員可下架外部短片', async () => {
+      const asset = published();
+      const draft = addAsset();
+      const [teacher, other, student, admin] = await Promise.all([
+        loginAs(baseUrl, 'teacher@focusflow.local', 'Teacher123!'),
+        loginAs(baseUrl, 'teacher2@focusflow.local', 'Teacher123!'),
+        loginAs(baseUrl, 'student@focusflow.local', 'Student123!'),
+        loginAs(baseUrl, 'admin@focusflow.local', 'Admin123!'),
+      ]);
+      assert.equal((await request(asset)).status, 401);
+      assert.equal((await request(asset, student)).status, 403);
+      assert.equal((await request(asset, other)).status, 403);
+      assert.equal((await request(asset, teacher, 0)).status, 400);
+      assert.equal((await request(asset, teacher, 2)).body.error.code, 'SHORT_ASSET_REVIEW_STALE');
+      assert.equal((await request(draft, teacher)).status, 409);
+      assert.equal(asset.status, 'published');
+      const result = await request(asset, admin);
+      assert.equal(result.status, 200);
+      assert.equal(result.body.data.youtube, 'action_required');
+      assert.equal(asset.archivedBy, ids.admin);
+    });
+  });
+
   describe('成品審核決定學生看不看得到（DR-21）', () => {
     it('審核通過後成品進學生牆', async () => {
       const asset = addAsset({

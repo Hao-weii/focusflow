@@ -33,8 +33,18 @@ const reviewShortAsset = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'Short asset review saved.', data });
 });
 
+const unpublishShortAsset = asyncHandler(async (req, res) => {
+  const data = await shortAssetService.unpublishShortAsset({
+    assetId: req.params.shortAssetId,
+    user: req.user,
+    expectedGenerationVersion: req.body?.expectedGenerationVersion,
+  });
+  return sendSuccess(res, { message: 'Short asset removed from the student feed.', data });
+});
+
 module.exports = {
   getReviewShortAsset,
   listReviewShortAssets,
   reviewShortAsset,
+  unpublishShortAsset,
 };

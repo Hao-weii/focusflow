@@ -174,7 +174,7 @@ async function applySuccessfulBatch(assets, responseBody, checkedAt, {fetchImpl 
 
     operations.push({
       updateOne: {
-        filter: { _id: asset._id },
+        filter: { _id: asset._id, status: { $ne: SHORT_ASSET_STATUSES.ARCHIVED }, youtubeVideoId: asset.youtubeVideoId },
         update: {
           $set: {
             youtubeAvailability: newAvailability,
