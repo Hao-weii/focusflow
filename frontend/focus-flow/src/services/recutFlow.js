@@ -79,7 +79,7 @@ export function isRecutScript(script) {
 
 // 管理清單排序：等你處理在前，其次處理中，最後已上架；同組依最後更新時間新到舊。
 // 等你處理裡越接近完成的排越前面（確認成品 → 確認講稿／傳回影片 → 產生），快的先清掉。
-export const BUCKET_ORDER = { mine: 0, waiting: 1, done: 2, closed: 3 };
+export const BUCKET_ORDER = { mine: 0, waiting: 1, done: 2, unpublished: 3, closed: 4 };
 export function sortManageItems(items) {
   return [...items].sort((a, b) => (BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket])
     || (a.bucket === 'mine' ? (b.step ?? 0) - (a.step ?? 0) : 0)
@@ -91,11 +91,12 @@ export const SHORT_GROUPS = [
   { bucket: 'mine', title: '等你處理' },
   { bucket: 'waiting', title: '處理中' },
   { bucket: 'done', title: '已上架' },
+  { bucket: 'unpublished', title: '已下架' },
   { bucket: 'closed', title: '不做了' },
 ];
 
 // 狀態分組的圖示名稱（Icons.jsx）：等你處理、處理中、已上架、不做了。
-const GROUP_ICON = { mine: 'alert', waiting: 'hourglass', done: 'checkCircle', closed: 'ban' };
+const GROUP_ICON = { mine: 'alert', waiting: 'hourglass', done: 'checkCircle', unpublished: 'archive', closed: 'ban' };
 export const groupIcon = (bucket) => GROUP_ICON[bucket] || 'dot';
 
 export const MODE_TEXT = { recut: '原片剪輯', avatar: '數位分身' };
@@ -155,9 +156,44 @@ export function chipTone(info) {
   return ['render_failed', 'upload_failed'].includes(info.state) || info.label === '產生失敗' ? 'error' : info.bucket;
 }
 
+// 手動下架的成品：後端封存資產並記 archiveReason=manual_unpublish（POST /shorts/:id/unpublish）。
+export const MANUAL_UNPUBLISH_REASON = 'manual_unpublish';
+const UNPUBLISHED_INFO = { step: 3, bucket: 'unpublished', label: '已下架' };
+
+// 縮圖：後端有存就用；沒有時依 YouTube 影片 ID 組固定網址，都沒有回 null（畫面放佔位框）。
+export function shortThumbnail(asset) {
+  if (!asset) return null;
+  if (asset.thumbnail) return asset.thumbnail;
+  return asset.youtubeVideoId ? `https://i.ytimg.com/vi/${encodeURIComponent(asset.youtubeVideoId)}/hqdefault.jpg` : null;
+}
+
+// 管理清單用的成品：學生看得到的那支優先，其次是手動下架的，再來是還在製作／審核的。
+export function manageAsset(scriptId, assets = []) {
+  const own = assets.filter((asset) => String(asset.sourceScriptId) === String(scriptId));
+  const newest = (list) => [...list].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] || null;
+  const published = newest(own.filter((asset) => asset.status === 'published'));
+  const unpublished = newest(own.filter((asset) => asset.status === 'archived' && asset.archiveReason === MANUAL_UNPUBLISH_REASON));
+  const working = newest(own.filter((asset) => asset.status !== 'archived' && asset.status !== 'published'));
+  return { published, unpublished, current: published || working || unpublished || null };
+}
+
 export function toManageItem(script, course, assets = []) {
-  const info = describeShort(script, assets);
+  let info = describeShort(script, assets);
+  const { published, unpublished, current } = manageAsset(script._id, assets);
+  // 已上架的腳本若成品都被手動下架（沒有其他學生看得到的成品），歸到「已下架」。
+  if (info.bucket === 'done' && !published && unpublished) info = { ...UNPUBLISHED_INFO, state: 'unpublished' };
+  const asset = info.bucket === 'unpublished' ? unpublished : current;
+  // 已下架但 YouTube 還沒讀回私人：可用同一支成品與版次重送下架，讓後端重試改私人。
+  const privacyPending = info.bucket === 'unpublished' && Boolean(unpublished?.youtubeVideoId) && unpublished?.privacyStatus !== 'private';
+  const target = published || (privacyPending ? unpublished : null);
   return {
+    assetId: target ? target.id : null,
+    generationVersion: target ? Number(target.generationVersion || 1) : null,
+    privacyPending,
+    thumbnail: shortThumbnail(asset),
+    youtubeUrl: asset?.youtubeUrl || (asset?.youtubeVideoId ? `https://youtu.be/${encodeURIComponent(asset.youtubeVideoId)}` : null),
+    publishedAt: published?.publishedAt || null,
+    archivedAt: info.bucket === 'unpublished' ? unpublished?.archivedAt || null : null,
     scriptId: String(script._id),
     courseId: String(script.courseId || course?._id || ''),
     courseTitle: course?.title || '',
@@ -339,7 +375,7 @@ const ERROR_TEXT = {
   RECUT_SYNTHETIC_VOICE_NOT_READY: '合成語音還沒開放，請改用老師原音。',
   RECUT_CONSENT_TERMS_OUTDATED: '條款已更新，請重新閱讀後確認。',
   RECUT_CONSENT_WITHDRAWAL_PENDING: '還有下架工作沒完成，請先處理。',
-    RECUT_TEXT_OVERFLOW: '系統自動調整圖卡版面後仍無法完整顯示文字，請聯絡管理員檢查。已核准的講稿會保留。',
+  RECUT_TEXT_OVERFLOW: '系統自動調整圖卡版面後仍無法完整顯示文字，請聯絡管理員檢查。已核准的講稿會保留。',
   RECUT_RENDER_AUDIO_LOWERED: '製作時聲音處理異常，已通知管理員檢查，重新製作也會失敗。',
   RECUT_RENDER_CHECK_FAILED: '影片沒有通過聲音或長度檢查，已通知管理員檢查。',
   RECUT_COMPLETION_FAILED: '影片做好了但無法存檔，請重新製作。',
@@ -347,6 +383,10 @@ const ERROR_TEXT = {
   SHORT_SCRIPT_NO_CANDIDATE: '這個主題目前沒有足夠的學生提問。',
   SHORT_SCRIPT_EVIDENCE_EMPTY: '原片裡找不到能回答這題的段落。',
   LOCAL_PLAYBACK_UNAVAILABLE: '原片目前無法播放。',
+  SHORT_ASSET_UNPUBLISH_CONFLICT: '這支短片目前不是上架狀態，已重新載入。',
+  SHORT_ASSET_REVIEW_STALE: '這支短片的成品剛剛更新，已重新載入，請再確認一次。',
+  SHORT_ASSET_REVIEW_CONFLICT: '這支短片正在處理其他變更，請稍後再試。',
+  SHORT_ASSET_NOT_FOUND: '找不到這支短片的成品，已重新載入。',
 };
 
 export function recutErrorText(error) {

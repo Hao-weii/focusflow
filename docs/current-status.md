@@ -1,5 +1,17 @@
 # FocusFlow 目前狀態
 
+## 2026-11-25 前端串接既有 API：短片下架、管理頁改版與管理端維運（推上 main，由 deploy workflow 部署）
+
+只改前端，沿用既有後端 API：
+
+- **短影片管理**：版面比照 YouTube Studio 頻道內容，包含底線狀態分頁、篩選列（課程）和表格（縮圖、狀態、課程、日期、動作）。直式縮圖取 YouTube 縮圖，沒有時顯示佔位框。已上架短片可「下架」（`POST /shorts/:id/unpublish`）；新增「已下架」分頁，YouTube 尚未轉私人時可「重試 YouTube」。
+- **教師課程管理**：可編輯名稱與描述，並可發布、改回草稿或封存（`PATCH /courses/:courseId`）。課程列按鈕新增「FAQ」，開啟對話框列出學生常問的題目與答案（`GET /courses/:courseId/faqs`）。
+- **上傳影片**：新增「上傳紀錄」，列出最近 20 批，可接回追蹤與重試（`GET /courses/:courseId/video-batches`）。「YouTube 網址」匯入（`POST /courses/:courseId/videos/youtube`）已寫好，但外部處理流程尚未驗證，入口先隱藏（`TeacherUpload.jsx` 的 `YOUTUBE_IMPORT_ENABLED`）。
+- **學生問答**：空白對話時列出這門課的「同學常問」，點一下即可提問。
+- **管理端**：新增「短片維運」頁，列出授權撤回後待手動轉私人的短片（`GET /admin/recut-consent/manual-actions`，附 YouTube Studio 連結）。同頁可管理剪片工作機：新增時金鑰只顯示一次，也可暫停或恢復接單、撤銷（`/admin/recut-workers`）。問題回報新增分頁與管理員備註（`page`、`limit`、`adminNote`）。
+
+驗證：前端 `npm test` 268 項、lint、build 都通過。正式站部署結果以 GitHub Actions 當次紀錄為準。以本機假 API 在瀏覽器實際操作短影片管理（含手機寬度）、課程編輯與 FAQ、上傳紀錄、短片維運和問題回報。未接真實後端；學生端「同學常問」未實測。
+
 ## 2026-11-25 單支短影片下架 API
 
 授課教師及管理員可用 `POST /api/v1/shorts/{shortAssetId}/unpublish`（帶 `expectedGenerationVersion`）封存已上架成品。學生短片牆隨即移除，保留成品、原上架時間、授權及審核紀錄。系統確認自家 YouTube 頻道所有權後轉為私人並讀回結果。外部影片或轉私人失敗時回傳 `action_required`，站內仍維持下架。前端接手可從成品的 `status` 與 `archiveReason` 辨識已下架，製作流程的歷史狀態仍保留。

@@ -88,10 +88,12 @@ const MODAL_STYLE = {
   },
 };
 
-function CreateCourseModal({ onClose, onCreated }) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [status, setStatus] = useState('draft');
+// 新增與編輯共用：帶 course 時是編輯（PATCH /courses/:courseId，授課教師可改名稱、描述、發布或封存）。
+function CourseFormModal({ course = null, onClose, onSaved }) {
+  const isEdit = Boolean(course);
+  const [title, setTitle] = useState(course?.title || '');
+  const [description, setDescription] = useState(course?.description || '');
+  const [status, setStatus] = useState(course?.status || 'draft');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const { overlay, box, label, input } = MODAL_STYLE;
@@ -106,8 +108,8 @@ function CreateCourseModal({ onClose, onCreated }) {
     setError('');
 
     try {
-      const res = await apiFetch('/courses', {
-        method: 'POST',
+      const res = await apiFetch(isEdit ? `/courses/${course._id}` : '/courses', {
+        method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: title.trim(),
@@ -115,9 +117,9 @@ function CreateCourseModal({ onClose, onCreated }) {
           status,
         }),
       });
-      onCreated(res.data.course);
+      onSaved(res.data.course);
     } catch (e) {
-      setError(e.message || '新增課程失敗。');
+      setError(e.message || (isEdit ? '儲存課程失敗。' : '新增課程失敗。'));
     } finally {
       setSaving(false);
     }
@@ -128,7 +130,7 @@ function CreateCourseModal({ onClose, onCreated }) {
       <div style={box} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22 }}>
           <div style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 15, fontWeight: 700, color: '#fff' }}>
-            新增課程
+            {isEdit ? '編輯課程' : '新增課程'}
           </div>
           <button
             onClick={onClose}
@@ -159,7 +161,13 @@ function CreateCourseModal({ onClose, onCreated }) {
           <select style={{ ...input, cursor: 'pointer' }} value={status} onChange={e => setStatus(e.target.value)}>
             <option value="draft">草稿</option>
             <option value="published">已發布</option>
+            {isEdit && <option value="archived">封存</option>}
           </select>
+          {isEdit && status !== course.status && status !== 'published' && (
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: 6, lineHeight: 1.6 }}>
+              {status === 'archived' ? '封存後學生看不到這門課，可再改回已發布。' : '改回草稿後學生看不到這門課。'}
+            </div>
+          )}
         </div>
 
         {error && <div style={{ fontSize: 12, color: '#fb923c', marginBottom: 14 }}>{error}</div>}
@@ -172,7 +180,7 @@ function CreateCourseModal({ onClose, onCreated }) {
             取消
           </button>
           <button className="btn-primary" onClick={save} disabled={saving} style={{ padding: '9px 20px', fontSize: 12 }}>
-            {saving ? '儲存中...' : '建立課程'}
+            {saving ? '儲存中...' : isEdit ? '儲存' : '建立課程'}
           </button>
         </div>
       </div>
@@ -268,6 +276,79 @@ function AttachVideoModal({ course, candidates, onClose, onAttached }) {
   );
 }
 
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+// 課程 FAQ（GET /courses/:courseId/faqs）：學生問過、已快取的問答，依被問次數排序。
+// 從課程列的「FAQ」按鈕開啟，題目與答案直接全部列出，不再摺疊。
+function CourseFaqModal({ course, onClose }) {
+  const [state, setState] = useState({ status: 'loading', faqs: [] });
+  const { overlay, box } = MODAL_STYLE;
+
+  useEffect(() => {
+    let active = true;
+    apiFetch(`/courses/${encodeURIComponent(course._id)}/faqs?limit=50`)
+      .then((res) => { if (active) setState({ status: 'ready', faqs: res.data || [] }); })
+      .catch(() => { if (active) setState({ status: 'error', faqs: [] }); });
+    return () => { active = false; };
+  }, [course._id]);
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const muted = { fontSize: 12.5, color: 'rgba(255,255,255,0.55)', padding: '12px 2px' };
+  return (
+    <div style={{ ...overlay, padding: 16 }} onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="course-faq-title"
+        className="course-faq-modal"
+        style={{ ...box, width: 'min(640px, 100%)', maxHeight: 'min(80vh, 720px)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+          <div style={{ minWidth: 0 }}>
+            <h2 id="course-faq-title" style={{ margin: 0, fontFamily: "'Space Grotesk',sans-serif", fontSize: 15, fontWeight: 700, color: '#fff' }}>學生常問（FAQ）</h2>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', marginTop: 4, overflowWrap: 'anywhere' }}>
+              {course.title}{state.status === 'ready' ? `・${state.faqs.length} 題，依被問次數排序` : ''}
+            </div>
+          </div>
+          <button onClick={onClose} aria-label="關閉" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.7)', fontSize: 20, lineHeight: 1, padding: 4 }}>x</button>
+        </div>
+        <div style={{ overflowY: 'auto', minHeight: 0, margin: '0 -6px', padding: '0 6px' }}>
+          {state.status === 'loading' && <div style={muted}>載入中...</div>}
+          {state.status === 'error' && <div role="alert" style={{ ...muted, color: '#fb923c' }}>FAQ 載入失敗，請稍後再試。</div>}
+          {state.status === 'ready' && !state.faqs.length && <div style={muted}>還沒有學生問過的問題。</div>}
+          {state.faqs.length > 0 && (
+            <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {state.faqs.map((faq) => (
+                <li key={faq.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                    <div style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600, color: '#fff', overflowWrap: 'anywhere' }}>{faq.question}</div>
+                    <span className="badge bb" style={{ flex: 'none' }} title="被問次數">{faq.hitCount} 次</span>
+                  </div>
+                  <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.7, color: 'rgba(255,255,255,0.72)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{faq.answer}</div>
+                  {faq.matches?.length > 0 && (
+                    <div style={{ marginTop: 6, fontSize: 11.5, color: 'rgba(255,255,255,0.45)', overflowWrap: 'anywhere' }}>
+                      來源：{faq.matches.map((match) => `${match.videoTitle || '影片'} ${formatClock(match.startSec)}`).join('、')}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Chevron({ open }) {
   return (
     <svg
@@ -289,6 +370,8 @@ export default function TeacherCourses() {
   const [confirmCourse, setConfirmCourse] = useState(null);
   const [deletingCourse, setDeletingCourse] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [editingCourse, setEditingCourse] = useState(null);
+  const [faqCourse, setFaqCourse] = useState(null);
   const [attaching, setAttaching] = useState(null);
   const [managingEnrollments, setManagingEnrollments] = useState(null);
   const [detachingId, setDetachingId] = useState(null);
@@ -330,6 +413,13 @@ export default function TeacherCourses() {
 
     load();
   }, [refreshKey]);
+
+  function onEdited(course) {
+    if (course?._id) {
+      setCourses(prev => prev.map(item => (item._id === course._id ? { ...item, ...course, videos: item.videos } : item)));
+    }
+    setEditingCourse(null);
+  }
 
   function onCreated(course) {
     const withVideos = { ...course, videos: course.videos || [] };
@@ -456,7 +546,9 @@ export default function TeacherCourses() {
 
   return (
     <div className="fu scrl" style={{ padding: 26, height: '100%' }}>
-      {creating && <CreateCourseModal onClose={() => setCreating(false)} onCreated={onCreated} />}
+      {creating && <CourseFormModal onClose={() => setCreating(false)} onSaved={onCreated} />}
+      {faqCourse && <CourseFaqModal course={faqCourse} onClose={() => setFaqCourse(null)} />}
+      {editingCourse && <CourseFormModal course={editingCourse} onClose={() => setEditingCourse(null)} onSaved={onEdited} />}
 
       {managingEnrollments && (
         <EnrollmentManagerModal
@@ -647,12 +739,25 @@ export default function TeacherCourses() {
                       {videos.length}
                     </div>
                     <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12 }}>{created}</div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, whiteSpace: 'nowrap' }}>
+                    <div className="course-row-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, whiteSpace: 'nowrap' }}>
                       <button
                         onClick={(e) => { e.stopPropagation(); setManagingEnrollments(course); }}
                         style={{ background: 'none', border: '1px solid rgba(165,180,252,0.4)', borderRadius: 8, color: '#c7d2fe', padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
                       >
                         學生
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setFaqCourse(course); }}
+                        title="學生常問的問題與答案"
+                        style={{ background: 'none', border: '1px solid rgba(253,224,71,0.4)', borderRadius: 8, color: '#fde68a', padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
+                      >
+                        FAQ
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setEditingCourse(course); }}
+                        style={{ background: 'none', border: '1px solid rgba(255,255,255,0.22)', borderRadius: 8, color: 'rgba(255,255,255,0.86)', padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
+                      >
+                        編輯
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); setConfirmCourse(course); }}

@@ -1552,7 +1552,8 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .qa-history-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; width: 300px; max-height: 320px; padding: 6px; overflow-y: auto; background: #22101c; border: 1px solid rgba(255,255,255,.14); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,.55); }
 .qa-history-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: rgba(255,255,255,.85); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .qa-history-item:hover, .qa-history-item:focus { background: rgba(255,255,255,.08); }
-.qa-history-item.active { background: rgba(241,79,33,.16); color: #fff; box-shadow: inset 3px 0 0 #F14F21; }
+/* 目前對話：整圈細框與淡底，不用左側色條。 */
+.qa-history-item.active { background: rgba(241,79,33,.14); color: #fff; box-shadow: inset 0 0 0 1px rgba(241,79,33,.45); }
 .qa-history-item.active .qa-history-item-title { font-weight: 700; }
 .course-study .qa-history-item:focus-visible { outline: 2px solid #fb9476; outline-offset: -2px; }
 .qa-history-item:disabled { opacity: .5; cursor: default; }
@@ -2205,7 +2206,7 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .upload-consent p { margin: 0; color: rgba(255,255,255,0.72); white-space: pre-line; }
 .upload-consent summary { cursor: pointer; color: rgba(255,255,255,0.72); }
 .upload-consent .btn-primary { align-self: flex-start; padding: 9px 18px; }
-.teacher-course-list { --course-columns: minmax(0, 1fr) 90px 70px 110px 106px; }
+.teacher-course-list { --course-columns: minmax(0, 1fr) 90px 70px 110px 212px; }
 @media (max-width: 700px) {
   .teacher-course-list { --course-columns: auto 1fr auto; }
   .teacher-course-list > div:first-child { display: none !important; }
@@ -2213,4 +2214,42 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
   .teacher-course-list > div > div:first-child > :first-child { grid-column: 1 / 3; }
   .teacher-course-list > div > div:first-child > :last-child { grid-column: 3; grid-row: 1; }
   .teacher-course-list > div > div:first-child > :nth-child(3)::after { content: ' 支影片'; }
+  /* 手機：課程名稱占滿第一列，按鈕（學生、FAQ、編輯、刪除）獨立一列並可換行，不擠壓課程名稱。 */
+  .teacher-course-list > div > div:first-child > :first-child { grid-column: 1 / -1; }
+  .teacher-course-list > div > div:first-child > .course-row-actions { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start !important; flex-wrap: wrap; }
+  .teacher-course-list .course-row-actions > button { min-height: 36px; }
 }
+
+/* 上傳影片：來源切換（本機檔案／YouTube 網址）與上傳紀錄。 */
+.upload-source-tabs { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 999px; background: rgba(255,255,255,0.05); }
+.upload-source-tabs button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: rgba(255,255,255,0.6); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.upload-source-tabs button[aria-selected="true"] { background: rgba(255,255,255,0.1); color: #fff; }
+.upload-form-card { display: flex; flex-direction: column; padding: 18px 20px; }
+.upload-form-card .upload-source-tabs { align-self: flex-start; }
+.upload-form-actions { margin-top: auto; }
+.upload-pipeline-note { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.07); font-size: 11.5px; line-height: 1.6; color: rgba(255,255,255,0.5); }
+.upload-pipeline-note svg { flex: none; margin-top: 2px; color: rgba(255,255,255,0.45); }
+.upload-pipeline-note strong { color: #F14F21; font-weight: 600; }
+.upload-history { margin-top: 24px; padding: 16px 18px; max-width: 90%; }
+.upload-history-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; }
+.upload-history-head h2 { margin: 0; font-size: 14px; color: #fff; }
+.upload-history-head span { color: rgba(255,255,255,0.45); font-size: 12px; }
+.upload-history-head button, .upload-history-list button { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; background: none; color: rgba(255,255,255,0.82); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.upload-history-head button:disabled, .upload-history-list button:disabled { opacity: 0.5; cursor: default; }
+.upload-history-empty { margin: 0; padding: 8px 0; color: rgba(255,255,255,0.5); font-size: 12px; }
+.upload-history-list { list-style: none; margin: 0; padding: 0; }
+.upload-history-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.06); }
+.upload-history-main { display: grid; gap: 2px; min-width: 0; }
+.upload-history-main strong { color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.upload-history-main span { color: rgba(255,255,255,0.55); font-size: 11.5px; }
+.upload-history-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) {
+  .upload-history { max-width: 100%; }
+  .upload-history-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .upload-history-list li > button { grid-column: 1 / -1; margin-left: 0; justify-self: start; }
+}
+
+/* 學生問答：空白對話時列出這門課同學常問的問題（課程 FAQ）。 */
+.qa-course-faqs { margin-top: 18px; }
+.qa-course-faqs > span { display: block; font-size: 12px; color: rgba(255,255,255,.5); }
+.qa-course-faqs .qa-starter-questions { margin-top: 8px; }

@@ -164,6 +164,22 @@ export async function uploadAsset(scriptId, { file, title, description, versionN
   return response.data;
 }
 
+// 下架單支已上架短片：站內先從學生短片牆移除，YouTube 改私人的結果另外回報（private／action_required／not_linked）。
+export async function unpublishAsset(assetId, expectedGenerationVersion) {
+  const response = await apiFetch(`/shorts/${encodeURIComponent(assetId)}/unpublish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedGenerationVersion }),
+  });
+  return response.data;
+}
+
+export const UNPUBLISH_YOUTUBE_TEXT = {
+  private: '已從學生短片牆移除，YouTube 影片也改為私人。',
+  not_linked: '已從學生短片牆移除。',
+  action_required: '已從學生短片牆移除；YouTube 影片尚未改為私人，可稍後到「已下架」分頁按「重試 YouTube」，或請管理員處理。',
+};
+
 export async function retryAssetUpload(assetId) {
   const response = await apiFetch(`/short-assets/${encodeURIComponent(assetId)}/upload/retry`, {
     method: 'POST',

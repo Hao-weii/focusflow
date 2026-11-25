@@ -27,6 +27,23 @@ const STATUS_LABEL = {
   skipped: { text: '已略過', cls: 'bb', message: '此影片已略過。' },
 };
 
+// YouTube 網址匯入（POST /courses/:courseId/videos/youtube）的外部處理流程尚未驗證，先不顯示入口；
+// 驗證完成後改成 true 即出現「本機檔案／YouTube 網址」切換。
+const YOUTUBE_IMPORT_ENABLED = false;
+
+const BATCH_STATUS_LABEL = {
+  creating: { text: '建立中', cls: 'bb' },
+  processing: { text: '處理中', cls: 'by' },
+  completed: { text: '已完成', cls: 'bg' },
+  partial: { text: '部分失敗', cls: 'by' },
+  failed: { text: '失敗', cls: 'br' },
+};
+
+function formatDateTime(value) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-TW', { hour12: false }) : '未記錄';
+}
+
 function pipelineStep(stepIndex, items, uploading) {
   if (!items.length) return stepIndex === 0 ? 'active' : 'idle';
   const statuses = items.map((item) => item.processingStatus);
@@ -161,6 +178,14 @@ export default function TeacherUpload() {
   const [storage, setStorage] = useState(null);
   const [trackedItems, setTrackedItems] = useState(initialTracking.items);
   const [batchId, setBatchId] = useState(initialTracking.batchId);
+  // 上傳批次歷史（GET /courses/:courseId/video-batches，最近 20 批）與 YouTube 網址匯入。
+  const [batchHistory, setBatchHistory] = useState({ status: 'idle', batches: [] });
+  const [historyKey, setHistoryKey] = useState(0);
+  const [sourceTab, setSourceTab] = useState('file');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [youtubeTitle, setYoutubeTitle] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState('');
   const initialTrackingRef = useRef(initialTracking);
   const fileInputRef = useRef(null);
   const pollRef = useRef(null);
@@ -271,6 +296,64 @@ export default function TeacherUpload() {
     };
   }, [startPolling, stopPolling]);
 
+  useEffect(() => {
+    if (!courseId) return undefined;
+    let active = true;
+    setBatchHistory((current) => ({ ...current, status: 'loading' }));
+    apiFetch(`/courses/${encodeURIComponent(courseId)}/video-batches`)
+      .then((response) => { if (active) setBatchHistory({ status: 'ready', batches: response.data?.batches || [] }); })
+      .catch(() => { if (active) setBatchHistory({ status: 'error', batches: [] }); });
+    return () => { active = false; };
+  }, [courseId, historyKey]);
+
+  // 從歷史批次接回追蹤：沿用單批追蹤與重試（URL 也會記住這一批）。
+  function trackBatch(batch) {
+    const next = mergeBatchItems(batch.items || [], []);
+    setBatchId(batch.batchId);
+    setTrackedItems(next);
+    persistTracking(next, batch.batchId);
+    setUploadError('');
+    if (next.some((item) => !trackingComplete(item))) startPolling(batch.batchId);
+    else stopPolling();
+  }
+
+  async function handleYouTubeImport() {
+    if (importing) return;
+    if (!courseId) return setUploadError('請先選擇課程。');
+    const url = youtubeUrl.trim();
+    if (!url) return setUploadError('請貼上 YouTube 影片網址。');
+    setImporting(true);
+    setUploadError('');
+    setImportMessage('');
+    try {
+      const response = await apiFetch(`/courses/${encodeURIComponent(courseId)}/videos/youtube`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ youtubeUrl: url, ...(youtubeTitle.trim() ? { title: youtubeTitle.trim() } : {}) }),
+      });
+      const video = response.data?.video || {};
+      const videoId = video.id || video._id || '';
+      setYoutubeUrl('');
+      setYoutubeTitle('');
+      setImportMessage('已匯入，系統正在從 YouTube 轉字幕並建立索引。');
+      if (videoId) {
+        const next = [{
+          key: videoId, videoId, name: video.title || url, uploadStatus: 'processing',
+          processingStatus: video.processing?.status || 'queued', error: '', errorCode: '',
+        }];
+        stopPolling();
+        setBatchId('');
+        setTrackedItems(next);
+        persistTracking(next, '');
+        startPolling('');
+      }
+    } catch (error) {
+      setUploadError(error.code === 'DUPLICATE_VIDEO' ? '這支 YouTube 影片已經在這門課裡。' : error.message || '匯入失敗，請確認網址後再試。');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   function addFiles(files) {
     const result = mergeSelectedFiles(selectedFiles, files);
     setSelectedFiles(result.files);
@@ -320,6 +403,7 @@ export default function TeacherUpload() {
       setSelectedFiles([]);
       setTitle('');
       startPolling(uploaded.batchId);
+      setHistoryKey((key) => key + 1);
     } catch (error) {
       if (error.code === 'RECUT_CONTENT_CONSENT_REQUIRED') {
         setConsent((current) => ({ ...current, status: 'needed' }));
@@ -388,7 +472,7 @@ export default function TeacherUpload() {
       <div style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 20 }}>上傳影片</div>
       <div className="ff-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, maxWidth: '90%' }}>
         <div>
-          <div className="upload-z" style={{ height: 220, minHeight: 220, cursor: 'pointer', opacity: uploading ? 0.6 : 1, padding: 14 }} onDragOver={(event) => { event.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={handleDrop} onClick={() => !uploading && fileInputRef.current?.click()}>
+          <div className="upload-z" aria-disabled={sourceTab === 'youtube' || undefined} style={{ height: 220, minHeight: 220, cursor: 'pointer', opacity: sourceTab === 'youtube' ? 0.3 : uploading ? 0.6 : 1, pointerEvents: sourceTab === 'youtube' ? 'none' : undefined, padding: 14 }} onDragOver={(event) => { event.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={handleDrop} onClick={() => !uploading && fileInputRef.current?.click()}>
             <input ref={fileInputRef} type="file" multiple accept=".mp4,.mov,.mkv,video/mp4,video/quicktime,video/x-matroska" style={{ display: 'none' }} onChange={(event) => addFiles(event.target.files)} />
             {selectedFiles.length ? (
               <>
@@ -450,10 +534,21 @@ export default function TeacherUpload() {
                 )}
               </div>
             ) : null)}
+            <p className="upload-pipeline-note">
+              <Ic n="info" s={13} />
+              <span><strong>可切換頁面或繼續操作</strong>，回到此頁會由網址恢復目前的追蹤。</span>
+            </p>
           </div>
         </div>
 
-        <div>
+        {/* 右欄做成卡片並與左欄等高，主要按鈕固定在卡片底部，左右兩欄底線對齊。 */}
+        <div className="card-sm upload-form-card">
+          {YOUTUBE_IMPORT_ENABLED && (
+            <div className="upload-source-tabs" role="tablist" aria-label="影片來源">
+              <button type="button" role="tab" aria-selected={sourceTab === 'file'} onClick={() => setSourceTab('file')}>本機檔案</button>
+              <button type="button" role="tab" aria-selected={sourceTab === 'youtube'} onClick={() => setSourceTab('youtube')}>YouTube 網址</button>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div>
               <label className="ff-label">課程</label>
@@ -462,17 +557,30 @@ export default function TeacherUpload() {
                 {courses.map((course) => <option key={course._id} value={course._id}>{course.title}</option>)}
               </select>
             </div>
-            {!isMultiple && (
+            {sourceTab === 'youtube' && (
+              <>
+                <div>
+                  <label className="ff-label" htmlFor="upload-youtube-url">YouTube 影片網址</label>
+                  <input id="upload-youtube-url" className="ff-input" placeholder="https://youtu.be/..." value={youtubeUrl} onChange={(event) => setYoutubeUrl(event.target.value)} disabled={importing} inputMode="url" />
+                </div>
+                <div>
+                  <label className="ff-label" htmlFor="upload-youtube-title">影片標題（選填）</label>
+                  <input id="upload-youtube-title" className="ff-input" placeholder="未填時以 YouTube 影片 ID 命名" value={youtubeTitle} onChange={(event) => setYoutubeTitle(event.target.value)} disabled={importing} />
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.42)', lineHeight: 1.7 }}>請先把影片上傳到 YouTube（建議設為不公開），再貼上網址；系統會從 YouTube 轉字幕並建立索引。</div>
+              </>
+            )}
+            {sourceTab === 'file' && !isMultiple && (
               <div>
                 <label className="ff-label">影片標題（選填）</label>
                 <input className="ff-input" placeholder="e.g. 第三講：邏輯迴歸" value={title} onChange={(event) => setTitle(event.target.value)} disabled={uploading} />
               </div>
             )}
-            {isMultiple && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.42)' }}>多支上傳時以各影片檔名作為標題，所選課程套用到全部影片。</div>}
+            {sourceTab === 'file' && isMultiple && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.42)' }}>多支上傳時以各影片檔名作為標題，所選課程套用到全部影片。</div>}
           </div>
 
           {uploadStatus?.pause?.paused && <div role="status" style={{ marginTop: 12, color: '#fcd34d', fontSize: 12, lineHeight: 1.6 }}>YouTube 上傳暫停中；影片仍可上傳並處理，系統將自動補傳{uploadStatus.pause.earliestRetryAt ? `，最快 ${new Date(uploadStatus.pause.earliestRetryAt).toLocaleString('zh-TW', { hour12: false })}` : ''}。</div>}
-          {storage && <div style={{ marginTop: 12, color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>目前可用於上傳：約 {formatBytes(storage.availableBytes)}；實際可否上傳以伺服器檢查為準。</div>}
+          {sourceTab === 'file' && storage && <div style={{ marginTop: 12, color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>目前可用於上傳：約 {formatBytes(storage.availableBytes)}；實際可否上傳以伺服器檢查為準。</div>}
           {consent.status === 'needed' && (
             <div className="upload-consent" role="region" aria-label="授課內容授權">
               <strong>這門課需要先同意授課內容授權</strong>
@@ -487,20 +595,60 @@ export default function TeacherUpload() {
           )}
           {uploadError && <div style={{ marginTop: 12, fontSize: 12, color: '#ff6b6b', padding: '8px 12px', background: 'rgba(255,107,107,0.1)', borderRadius: 8, border: '1px solid rgba(255,107,107,0.2)' }}>{uploadError}</div>}
 
-          <button className="btn-primary" style={{ width: '100%', marginTop: 20, padding: 15, opacity: uploading || !selectedFiles.length ? 0.7 : 1 }} onClick={handleUpload} disabled={uploading || !selectedFiles.length || consent.status === 'needed' || consent.status === 'checking'}>
-            <Ic n="up" s={16} /> {uploading ? '正在上傳檔案...' : selectedFiles.length > 1 ? `上傳 ${selectedFiles.length} 支影片並建立 AI 索引` : '上傳影片並建立 AI 索引'}
-          </button>
+          {importMessage && <div role="status" style={{ marginTop: 12, fontSize: 12, color: '#86efac' }}>{importMessage}</div>}
+
+          <div className="upload-form-actions">
+
+          {sourceTab === 'youtube' ? (
+            <button className="btn-primary" style={{ width: '100%', marginTop: 20, padding: 15, opacity: importing || !youtubeUrl.trim() ? 0.7 : 1 }} onClick={handleYouTubeImport} disabled={importing || !youtubeUrl.trim() || consent.status === 'needed' || consent.status === 'checking'}>
+              <Ic n="link" s={16} /> {importing ? '匯入中...' : '匯入 YouTube 影片並建立 AI 索引'}
+            </button>
+          ) : (
+            <button className="btn-primary" style={{ width: '100%', marginTop: 20, padding: 15, opacity: uploading || !selectedFiles.length ? 0.7 : 1 }} onClick={handleUpload} disabled={uploading || !selectedFiles.length || consent.status === 'needed' || consent.status === 'checking'}>
+              <Ic n="up" s={16} /> {uploading ? '正在上傳檔案...' : selectedFiles.length > 1 ? `上傳 ${selectedFiles.length} 支影片並建立 AI 索引` : '上傳影片並建立 AI 索引'}
+            </button>
+          )}
 
           {trackedItems.length > 0 && <button type="button" onClick={resetTracking} style={{ marginTop: 8, width: '100%', background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' }}>清除目前追蹤狀態</button>}
-
-          <div style={{ marginTop: 14, padding: '12px 16px', background: 'rgba(241,79,33,0.08)', border: '1px solid rgba(241,79,33,0.18)', borderRadius: 12 }}>
-            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)', lineHeight: 1.8 }}>
-              上傳後系統自動完成 STT 轉字幕、切段與向量索引。<br />
-              <span style={{ color: '#F14F21' }}>可切換頁面或繼續操作</span>，回到此頁會由 URL 恢復目前追蹤工作。
-            </div>
           </div>
         </div>
       </div>
+
+      <section className="card-sm upload-history" aria-labelledby="upload-history-title">
+        <div className="upload-history-head">
+          <h2 id="upload-history-title">上傳紀錄</h2>
+          <span>{courses.find((course) => course._id === courseId)?.title || ''}・最近 20 批</span>
+          <button type="button" onClick={() => setHistoryKey((key) => key + 1)} disabled={batchHistory.status === 'loading'}>
+            <Ic n="sync" s={12} /> 重新整理
+          </button>
+        </div>
+        {batchHistory.status === 'loading' && !batchHistory.batches.length && <p className="upload-history-empty">載入中...</p>}
+        {batchHistory.status === 'error' && <p className="upload-history-empty" role="alert">上傳紀錄載入失敗，請稍後再試。</p>}
+        {batchHistory.status === 'ready' && !batchHistory.batches.length && <p className="upload-history-empty">這門課還沒有批次上傳紀錄。</p>}
+        {batchHistory.batches.length > 0 && (
+          <ul className="upload-history-list">
+            {batchHistory.batches.map((batch) => {
+              const label = BATCH_STATUS_LABEL[batch.status] || { text: batch.status, cls: 'bb' };
+              const counts = batch.counts || {};
+              const tracking = batch.batchId === batchId;
+              return (
+                <li key={batch.batchId}>
+                  <div className="upload-history-main">
+                    <strong>{formatDateTime(batch.createdAt)}</strong>
+                    <span>
+                      {counts.total ?? (batch.items || []).length} 支・完成 {counts.completed ?? 0}・失敗 {counts.failed ?? 0}
+                      {counts.processing ? `・處理中 ${counts.processing}` : ''}
+                    </span>
+                    <span className="upload-history-names">{(batch.items || []).map((item) => item.title || item.originalName).filter(Boolean).join('、')}</span>
+                  </div>
+                  <span className={`badge ${label.cls}`}>{label.text}</span>
+                  <button type="button" onClick={() => trackBatch(batch)} disabled={tracking}>{tracking ? '追蹤中' : '查看進度'}</button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

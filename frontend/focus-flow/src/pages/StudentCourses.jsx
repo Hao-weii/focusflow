@@ -599,6 +599,16 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
   }, []);
   // 預設只列前 SEGMENT_PREVIEW_COUNT 筆，避免 QA_MATCH_LIMIT 調大後洗掉整個面板；
   // AI 的答案可能引用超過這個數量的片段，所以要能展開讓學生點到每個時間戳。
+  // 這門課同學常問的問題（GET /courses/:courseId/faqs，依命中次數排序）：空白對話時列出，點一下直接提問。
+  const [courseFaqs, setCourseFaqs] = useState([]);
+  useEffect(() => {
+    let active = true;
+    setCourseFaqs([]);
+    apiFetch(`/courses/${encodeURIComponent(courseId)}/faqs?limit=5`)
+      .then((response) => { if (active) setCourseFaqs((response.data || []).filter((faq) => faq.question)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [courseId]);
   useEffect(() => {
     let active = true;
     setConversationLoading(true);
@@ -908,6 +918,16 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
                 {SHOW_STARTER_QUESTIONS && STARTER_QUESTIONS.map((starter) => (
                   <button key={starter} type="button" onClick={() => ask(null, starter)}>{starter}</button>
                 ))}
+              </div>
+            )}
+            {courseFaqs.length > 0 && !loading && (
+              <div className="qa-course-faqs">
+                <span>同學常問</span>
+                <div className="qa-starter-questions">
+                  {courseFaqs.map((faq) => (
+                    <button key={faq.id} type="button" onClick={() => ask(null, faq.question)}>{faq.question}</button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

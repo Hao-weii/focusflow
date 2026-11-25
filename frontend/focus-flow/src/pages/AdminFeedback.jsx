@@ -27,6 +27,59 @@ const STATUS_LABEL = { open: '待處理', in_progress: '處理中', resolved: '�
 const STATUS_COLOR = { open: '#f87171', in_progress: '#facc15', resolved: '#4ade80', closed: '#a5b4fc' };
 const ROLE_LABEL = { student: '學生', teacher: '教師', admin: '管理員' };
 const filterSelectStyle = { width: 'auto', padding: '9px 34px 9px 14px', fontSize: 12 };
+const PAGE_SIZE = 20;
+const smallButtonStyle = { background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, color: 'rgba(255,255,255,0.8)', padding: '5px 10px', fontSize: 11, cursor: 'pointer' };
+
+// 管理員備註（PATCH /admin/feedback/:id 的 adminNote）：只給管理員看，清空即刪除。
+function AdminNote({ item, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.adminNote || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const res = await apiFetch(`/admin/feedback/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminNote: draft }),
+      });
+      onSaved(res.data?.adminNote ?? (draft.trim() || null));
+      setEditing(false);
+    } catch (e) {
+      setError(e.message || '備註儲存失敗。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <div style={{ marginTop: 8 }}>
+        {item.adminNote && (
+          <div style={{ fontSize: 11.5, color: '#fde68a', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginBottom: 4 }}>備註：{item.adminNote}</div>
+        )}
+        <button type="button" onClick={() => { setDraft(item.adminNote || ''); setEditing(true); }} style={smallButtonStyle}>
+          {item.adminNote ? '編輯備註' : '新增備註'}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+      <label style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }} htmlFor={`note-${item.id}`}>管理員備註（只有管理員看得到）</label>
+      <textarea id={`note-${item.id}`} className="ff-input" value={draft} onChange={(e) => setDraft(e.target.value)} rows={3}
+        style={{ fontSize: 12, resize: 'vertical', minWidth: 220 }} disabled={saving} />
+      {error && <div role="alert" style={{ fontSize: 11, color: '#fb923c' }}>{error}</div>}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button type="button" className="btn-primary" onClick={save} disabled={saving} style={{ padding: '5px 12px', fontSize: 11 }}>{saving ? '儲存中...' : '儲存'}</button>
+        <button type="button" onClick={() => setEditing(false)} disabled={saving} style={smallButtonStyle}>取消</button>
+      </div>
+    </div>
+  );
+}
 
 function AttachmentsModal({ feedbackId, attachments, onClose }) {
   const [images, setImages] = useState([]);
@@ -92,6 +145,8 @@ export default function AdminFeedback() {
   const [severityFilter, setSeverityFilter] = useState('');
   const [updating, setUpdating] = useState(null);
   const [viewingAttachments, setViewingAttachments] = useState(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
 
   const load = () => setTick((t) => t + 1);
 
@@ -100,13 +155,23 @@ export default function AdminFeedback() {
     if (statusFilter) params.set('status', statusFilter);
     if (categoryFilter) params.set('category', categoryFilter);
     if (severityFilter) params.set('severity', severityFilter);
-    const query = params.toString();
+    params.set('page', String(page));
+    params.set('limit', String(PAGE_SIZE));
     setLoading(true);
-    apiFetch(`/admin/feedback${query ? `?${query}` : ''}`)
-      .then((r) => setFeedback(r.data.feedback))
+    apiFetch(`/admin/feedback?${params.toString()}`)
+      .then((r) => {
+        setFeedback(r.data.feedback);
+        setTotal(Number(r.meta?.total) || 0);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [tick, statusFilter, categoryFilter, severityFilter]);
+  }, [tick, statusFilter, categoryFilter, severityFilter, page]);
+
+  // 換篩選條件時回到第一頁。
+  const changeFilter = (setter) => (event) => { setter(event.target.value); setPage(1); };
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstRow = total ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const lastRow = Math.min(total, page * PAGE_SIZE);
 
   const handleStatusChange = async (item, status) => {
     setUpdating(item.id);
@@ -137,15 +202,15 @@ export default function AdminFeedback() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 10 }}>
         <div style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 15, fontWeight: 700, color: '#fff' }}>問題回報列表</div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="ff-input" style={filterSelectStyle}>
+          <select value={categoryFilter} onChange={changeFilter(setCategoryFilter)} className="ff-input" style={filterSelectStyle}>
             <option value="">全部類型</option>
             {Object.entries(CATEGORY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-          <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="ff-input" style={filterSelectStyle}>
+          <select value={severityFilter} onChange={changeFilter(setSeverityFilter)} className="ff-input" style={filterSelectStyle}>
             <option value="">全部影響程度</option>
             {Object.entries(SEVERITY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="ff-input" style={filterSelectStyle}>
+          <select value={statusFilter} onChange={changeFilter(setStatusFilter)} className="ff-input" style={filterSelectStyle}>
             <option value="">全部狀態</option>
             {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -192,6 +257,11 @@ export default function AdminFeedback() {
                       {item.pageContext && (
                         <div style={{ marginTop: 4, fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>頁面：{item.pageContext}</div>
                       )}
+                      <AdminNote
+                        key={`${item.id}:${item.adminNote || ''}`}
+                        item={item}
+                        onSaved={(adminNote) => setFeedback((prev) => prev.map((row) => (row.id === item.id ? { ...row, adminNote } : row)))}
+                      />
                     </td>
                     <td>
                       {item.attachments.length > 0 ? (
@@ -213,8 +283,10 @@ export default function AdminFeedback() {
                         className="ff-input"
                         style={{
                           ...filterSelectStyle,
+                          // 狀態色用整圈細框與淡底，不用左側粗線（圓角上會變成彎曲的色條）。
                           color: STATUS_COLOR[item.status] || '#fff',
-                          borderLeft: `3px solid ${STATUS_COLOR[item.status] || 'rgba(255,255,255,0.12)'}`,
+                          border: `1px solid ${STATUS_COLOR[item.status] ? `${STATUS_COLOR[item.status]}66` : 'rgba(255,255,255,0.12)'}`,
+                          backgroundColor: STATUS_COLOR[item.status] ? `${STATUS_COLOR[item.status]}14` : undefined,
                         }}
                       >
                         {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -228,6 +300,16 @@ export default function AdminFeedback() {
               </tbody>
             </table>
           </div>
+        )}
+        {total > 0 && (
+          <nav aria-label="回報分頁" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 18px', borderTop: '1px solid rgba(255,255,255,0.06)', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>第 {firstRow}–{lastRow} 筆，共 {total} 筆</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || loading} style={{ ...smallButtonStyle, opacity: page <= 1 ? 0.45 : 1 }}>上一頁</button>
+              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', fontVariantNumeric: 'tabular-nums' }}>{page} / {pageCount}</span>
+              <button type="button" onClick={() => setPage((p) => Math.min(pageCount, p + 1))} disabled={page >= pageCount || loading} style={{ ...smallButtonStyle, opacity: page >= pageCount ? 0.45 : 1 }}>下一頁</button>
+            </div>
+          </nav>
         )}
       </div>
     </div>
