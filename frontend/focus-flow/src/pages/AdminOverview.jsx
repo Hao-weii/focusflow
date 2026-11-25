@@ -72,15 +72,17 @@ export default function AdminOverview({ onNav }) {
         ))}
       </div>
 
-      <div className="ff-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'start' }}>
+      {/* 兩張卡片等高：左卡的分布條平均分散，LINE 綁定率固定在底部，與右側系統服務的底邊對齊。 */}
+      <div className="ff-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'stretch' }}>
         {/* User Distribution */}
-        <div className="card" style={{ padding: 22 }}>
+        <div className="card" style={{ padding: 22, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
             <div style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 14, fontWeight: 700, color: '#fff' }}>使用者分布</div>
             <button type="button" onClick={() => onNav('users')} style={{ fontSize: 11, color: '#F14F21', cursor: 'pointer', background: 'none', border: 0, padding: 0 }}>管理 →</button>
           </div>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-evenly', gap: 14 }}>
           {[['學生', s.studentCount ?? 0, '#a5b4fc'], ['教師', s.teacherCount ?? 0, '#4ade80'], ['管理員', s.adminCount ?? 0, '#F14F21']].map(([label, count, col]) => (
-            <div key={label} style={{ marginBottom: 14 }}>
+            <div key={label}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 7 }}>
                 <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.7)' }}>{label}</span>
                 <span style={{ fontSize: 13, color: col, fontWeight: 700 }}>{count}</span>
@@ -88,7 +90,8 @@ export default function AdminOverview({ onNav }) {
               <div className="prog-track"><div className="prog-fill" style={{ width: total > 0 ? `${count / total * 100}%` : '0%', background: col }} /></div>
             </div>
           ))}
-          <div style={{ marginTop: 16, padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12 }}>
+          </div>
+          <div style={{ marginTop: 18, padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12 }}>
             <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>LINE 綁定率</div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div className="prog-track" style={{ flex: 1, marginRight: 10 }}><div className="prog-fill" style={{ width: `${s.lineBindRate ?? 0}%`, background: '#4ade80' }} /></div>
