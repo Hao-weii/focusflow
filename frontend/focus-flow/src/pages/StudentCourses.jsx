@@ -36,6 +36,7 @@ import {
   getVisibleSources,
   mapConversationMessage,
   scrollConversationMessageIntoView,
+  shouldShowFollowUpSuggestions,
   shouldSubmitQuestionOnKeyDown,
   toStudentCitation,
 } from './qaConversationUtils';
@@ -1051,6 +1052,18 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
             courseId={courseId}
             question={askOptions?.extendedResourcesEnabled ? findExtendedResourcesQuestion(messages, messageIndex) : ''}
           />
+          {shouldShowFollowUpSuggestions(messages, messageIndex, { loading, awaitingAnswer }) && (
+            <div className="qa-follow-ups">
+              <span>繼續深入</span>
+              <div className="qa-starter-questions">
+                {result.suggestedFollowUps.map((followUp) => (
+                  <button key={followUp} type="button" onClick={() => ask(null, followUp)}>
+                    {followUp}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           </div>
         </div>
         ); })())}

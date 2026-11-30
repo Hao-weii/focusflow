@@ -10,6 +10,7 @@ const AppError = require('../utils/appError');
 const { assertCanAsk, getDailyAskUsage } = require('./askLimits.service');
 const { ensureBoundRichMenu, unlinkRichMenu } = require('./lineRichMenu.service');
 const { askQuestion } = require('./qa.service');
+const { isNoAnswerReply } = require('./answerGeneration.service');
 const { contextualizeQuestion } = require('./contextualQuestion.service');
 const { recordUsage } = require('./usageLog.service');
 const { recordQuestion } = require('./questionRecording.service');
@@ -195,6 +196,63 @@ function citationLink(qaResult, citation, index) {
     || String(clip.segmentId) === String(citation.segmentId)
   );
   return (clipMatchesCitation ? clip.jumpUrl : null) || citation.timestamp?.jumpUrl || null;
+}
+
+// LINE Quick Reply 規範：label 最多 20 字元、items 最多 13 項。
+const LINE_QUICK_REPLY_LABEL_MAX_LENGTH = 20;
+const LINE_QUICK_REPLY_MAX_ITEMS = 13;
+
+function formatQuickReplyLabel(text) {
+  const chars = [...String(text || '').trim()];
+  if (chars.length <= LINE_QUICK_REPLY_LABEL_MAX_LENGTH) {
+    return chars.join('');
+  }
+  return `${chars.slice(0, LINE_QUICK_REPLY_LABEL_MAX_LENGTH - 1).join('')}…`;
+}
+
+function attachFollowUpQuickReply(messages, qaResult) {
+  if (!Array.isArray(messages) || !messages.length) {
+    return messages;
+  }
+
+  if (qaResult?.answerStatus?.status === 'no_answer' || isNoAnswerReply(qaResult?.answer)) {
+    return messages;
+  }
+
+  const followUps = (Array.isArray(qaResult?.suggestedFollowUps) ? qaResult.suggestedFollowUps : [])
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+
+  if (!followUps.length) {
+    return messages;
+  }
+
+  const followUpItems = followUps.map((question) => ({
+    type: 'action',
+    action: {
+      type: 'message',
+      label: formatQuickReplyLabel(question),
+      text: question,
+    },
+  }));
+
+  const nextMessages = [...messages];
+  const lastIndex = nextMessages.length - 1;
+  const lastMessage = nextMessages[lastIndex];
+  const existingItems = Array.isArray(lastMessage?.quickReply?.items)
+    ? lastMessage.quickReply.items
+    : [];
+  const mergedItems = [...existingItems, ...followUpItems].slice(0, LINE_QUICK_REPLY_MAX_ITEMS);
+
+  nextMessages[lastIndex] = {
+    ...lastMessage,
+    quickReply: {
+      ...(lastMessage?.quickReply || {}),
+      items: mergedItems,
+    },
+  };
+
+  return nextMessages;
 }
 
 // 回答卡：上方課程、中間回答、下方最多 3 筆引用。只改呈現方式，回答與引用沿用問答結果。
@@ -1346,7 +1404,10 @@ async function handleQuestion(lineUserId, text, replyToken) {
     replyResult = await deliverMessage({
       replyToken,
       lineUserId,
-      messages: [buildAnswerFlexMessage({ qaResult, courseTitle: activeCourse.title })],
+      messages: attachFollowUpQuickReply(
+        [buildAnswerFlexMessage({ qaResult, courseTitle: activeCourse.title })],
+        qaResult,
+      ),
     });
   } catch {
     // 卡片被 LINE 拒收（例如內容超出限制）時改送純文字，學生一定收得到答案。
@@ -1357,7 +1418,10 @@ async function handleQuestion(lineUserId, text, replyToken) {
     replyResult = await deliverMessage({
       replyToken,
       lineUserId,
-      messages: [buildTextMessage(buildQuestionSummaryLines(qaResult).join('\n'))],
+      messages: attachFollowUpQuickReply(
+        [buildTextMessage(buildQuestionSummaryLines(qaResult).join('\n'))],
+        qaResult,
+      ),
     });
   }
 
@@ -1696,6 +1760,8 @@ module.exports = {
   processWebhookEvents,
   buildQuestionSummaryLines,
   buildAnswerFlexMessage,
+  attachFollowUpQuickReply,
+  formatQuickReplyLabel,
   splitAnswerParagraphs,
   buildCourseCarouselMessage,
   buildHelpMessage,

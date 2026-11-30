@@ -47,12 +47,77 @@ function buildTemplateAnswer(question, matches) {
   return `根據目前最相關的課程片段，這個問題和影片內容最接近的說明是：${excerpt}`;
 }
 
-function buildAnswerResult({ text, provider, fallback = null, supportingEvidenceIds = [] }) {
+const FOLLOW_UP_MAX_COUNT = 2;
+const FOLLOW_UP_DEFAULT_MAX_LENGTH = 35;
+const COURSE_TITLE_MAX_LENGTH = 120;
+const COURSE_DESCRIPTION_MAX_LENGTH = 300;
+
+function normalizeQuestionForComparison(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function getCharacterLength(text) {
+  return [...String(text || '')].length;
+}
+
+function truncateText(text, maxLength) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  const chars = [...normalized];
+  if (chars.length <= maxLength) return normalized;
+  return `${chars.slice(0, maxLength).join('')}…`;
+}
+
+function resolveFollowUpMaxLength() {
+  return env.qaMaxQuestionLength > 0
+    ? Math.min(FOLLOW_UP_DEFAULT_MAX_LENGTH, env.qaMaxQuestionLength)
+    : FOLLOW_UP_DEFAULT_MAX_LENGTH;
+}
+
+function sanitizeSuggestedFollowUps(rawFollowUps, question = '') {
+  if (!Array.isArray(rawFollowUps)) {
+    return [];
+  }
+
+  const maxLength = resolveFollowUpMaxLength();
+  const normalizedOriginal = normalizeQuestionForComparison(question);
+  const seen = new Set();
+  const sanitized = [];
+
+  for (const item of rawFollowUps) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.replace(/\s+/g, ' ').trim();
+    if (!trimmed) continue;
+    if (getCharacterLength(trimmed) > maxLength) continue;
+
+    const normalized = normalizeQuestionForComparison(trimmed);
+    if (!normalized) continue;
+    if (normalizedOriginal && normalized === normalizedOriginal) continue;
+    if (seen.has(normalized)) continue;
+
+    seen.add(normalized);
+    sanitized.push(trimmed);
+    if (sanitized.length >= FOLLOW_UP_MAX_COUNT) break;
+  }
+
+  return sanitized;
+}
+
+function buildAnswerResult({
+  text,
+  provider,
+  fallback = null,
+  supportingEvidenceIds = [],
+  suggestedFollowUps = [],
+}) {
   return {
     text,
     provider,
     fallback,
     supportingEvidenceIds,
+    suggestedFollowUps: Array.isArray(suggestedFollowUps) ? suggestedFollowUps : [],
   };
 }
 
@@ -62,10 +127,11 @@ function buildTemplateAnswerResult(question, matches, fallback = null) {
     provider: 'template',
     fallback,
     supportingEvidenceIds: matches.length ? ['S1'] : [],
+    suggestedFollowUps: [],
   });
 }
 
-function parseStructuredAnswer(rawText, matches) {
+function parseStructuredAnswer(rawText, matches, question = '') {
   // Provider 只能回傳本次 prompt 建立的 S1...Sn；後端不接受 segmentId、
   // videoId 或超出 context 的值，避免模型自行建立 citation 關聯。
   let parsed;
@@ -91,6 +157,7 @@ function parseStructuredAnswer(rawText, matches) {
     return {
       text,
       supportingEvidenceIds: [],
+      suggestedFollowUps: [],
     };
   }
 
@@ -118,10 +185,30 @@ function parseStructuredAnswer(rawText, matches) {
   return {
     text,
     supportingEvidenceIds,
+    suggestedFollowUps: sanitizeSuggestedFollowUps(parsed.suggestedFollowUps, question),
   };
 }
 
-function buildPrompt(question, matches) {
+function buildCourseContextLines(courseContext) {
+  if (!courseContext || typeof courseContext !== 'object') {
+    return [];
+  }
+
+  const title = truncateText(courseContext.title, COURSE_TITLE_MAX_LENGTH);
+  const description = truncateText(courseContext.description, COURSE_DESCRIPTION_MAX_LENGTH);
+  const lines = [];
+
+  if (title) {
+    lines.push(`課程名稱：${title}`);
+  }
+  if (description) {
+    lines.push(`課程簡介：${description}`);
+  }
+
+  return lines.length ? ['課程資訊：', ...lines, ''] : [];
+}
+
+function buildPrompt(question, matches, courseContext = null) {
   // S1...Sn 是單次請求內的 opaque ID，不會把資料庫內部識別碼暴露給模型。
   const sourceOrder = new Map();
   const evidence = matches.map((match, index) => {
@@ -159,7 +246,10 @@ function buildPrompt(question, matches) {
     ].join('\n'))
     .join('\n');
 
+  const courseContextLines = buildCourseContextLines(courseContext);
+
   return [
+    ...courseContextLines,
     `問題：${question}`,
     '',
     '可用資料庫片段：',
@@ -180,11 +270,12 @@ function buildPrompt(question, matches) {
     '12. 教材若明示某個項目的分類、定義或歸屬，必須以教材的明示說法為準，不可用常識或外部知識改成另一種分類。',
     '13. 教材若在同一句或連續敘述中把多個例子列為同一類，必須維持它們的同類關係，不可自行拆成不同類。',
     '14. 回答分類、定義或歸屬問題前，逐項核對問題中的每個項目與教材的明示結論。若前一片段列出項目，緊接的同影片片段以「這些」「那些」「兩者」「都是」等指代給出結論，必須把它們視為同一段連續敘述；不可依項目的外觀或用途自行補判。',
-    `15. 只輸出一個 JSON 物件，格式固定為 {"answer":"繁體中文答案","supportingEvidenceIds":["S1"]}。正常回答至少要有一個有效證據 ID；若回答「${NO_ANSWER_INSUFFICIENT}」，supportingEvidenceIds 必須是空陣列。不要輸出 Markdown 或其他文字。`,
+    '15. 在正常回答後，僅依據本次提供的「可用資料庫片段」，以繁體中文在 suggestedFollowUps 中提出 1～2 個簡短、有助於深化理解或自我檢核的延伸追問（每題不超過 35 字，且不可重複原問題）；不可提出片段未涵蓋的外部問題。若回覆為拒答，suggestedFollowUps 必須是空陣列 []。',
+    `16. 只輸出一個 JSON 物件，格式固定為 {"answer":"繁體中文答案","supportingEvidenceIds":["S1"],"suggestedFollowUps":["延伸追問1"]}。正常回答至少要有一個有效證據 ID；若回答「${NO_ANSWER_INSUFFICIENT}」或「${NO_ANSWER_OFF_TOPIC}」，supportingEvidenceIds 與 suggestedFollowUps 都必須是空陣列。不要輸出 Markdown 或其他文字。`,
   ].join('\n');
 }
 
-async function generateAnswerWithOpenAI(question, matches, conversationHistory = null) {
+async function generateAnswerWithOpenAI(question, matches, conversationHistory = null, courseContext = null) {
   if (!env.openaiApiKey) {
     throw new AppError('OPENAI_API_KEY is required for OpenAI answers.', 500, 'ANSWER_PROVIDER_NOT_CONFIGURED');
   }
@@ -208,7 +299,7 @@ async function generateAnswerWithOpenAI(question, matches, conversationHistory =
         })) : []),
         {
           role: 'user',
-          content: buildPrompt(question, matches),
+          content: buildPrompt(question, matches, courseContext),
         },
       ],
     }),
@@ -220,7 +311,7 @@ async function generateAnswerWithOpenAI(question, matches, conversationHistory =
   }
 
   const payload = await response.json();
-  return parseStructuredAnswer(payload.choices?.[0]?.message?.content, matches);
+  return parseStructuredAnswer(payload.choices?.[0]?.message?.content, matches, question);
 }
 
 function extractGeminiText(payload) {
@@ -262,7 +353,7 @@ function logGeminiFailure(error) {
   });
 }
 
-async function generateAnswerWithGemini(question, matches, conversationHistory = null) {
+async function generateAnswerWithGemini(question, matches, conversationHistory = null, courseContext = null) {
   const key = env.geminiApiKey;
   if (!key) {
     throw new AppError('GEMINI_API_KEY is required for Gemini answers.', 500, 'ANSWER_PROVIDER_NOT_CONFIGURED');
@@ -279,7 +370,7 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
     ...historyContents,
     {
       role: 'user',
-      parts: [{ text: buildPrompt(question, matches) }],
+      parts: [{ text: buildPrompt(question, matches, courseContext) }],
     },
   ];
 
@@ -312,6 +403,7 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
                 'When the course material explicitly states a classification, definition, or membership, preserve that stated classification instead of replacing it with outside knowledge.',
                 'When one sentence or continuous passage lists several examples under the same category, keep those examples in the same category and do not split them into different categories.',
                 'For classification, definition, or membership questions, verify each named item against the material\'s explicit conclusion. If one snippet lists items and the immediately following snippet from the same video gives their conclusion through a plural reference such as these, those, both, or all, treat them as one continuous statement and never infer a different result from an item\'s appearance or purpose.',
+                'For a normal answer, also provide 1 to 2 short Traditional Chinese follow-up questions in suggestedFollowUps (each at most 35 characters and distinct from the user\'s question) grounded strictly in the provided transcript snippets to help deepen understanding or self-check. For any refusal reply, suggestedFollowUps must be an empty array.',
                 `For clearly unrelated service requests such as a live weather forecast, reply exactly: ${NO_ANSWER_OFF_TOPIC} Otherwise, when no snippet mentions the question's topic, reply exactly: ${NO_ANSWER_INSUFFICIENT} Both replies cite no evidence.`,
                 'Return only the requested JSON object. A normal answer must cite at least one valid evidence ID. The insufficient-evidence answer must cite no evidence IDs.',
               ].join(' '),
@@ -326,6 +418,10 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
             properties: {
               answer: { type: 'STRING' },
               supportingEvidenceIds: {
+                type: 'ARRAY',
+                items: { type: 'STRING' },
+              },
+              suggestedFollowUps: {
                 type: 'ARRAY',
                 items: { type: 'STRING' },
               },
@@ -377,7 +473,7 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
       buildGeminiErrorDetails({ response, responseBody, payload }));
   }
 
-  return parseStructuredAnswer(text, matches);
+  return parseStructuredAnswer(text, matches, question);
 }
 
 function isStructuredAnswerError(error) {
@@ -385,7 +481,9 @@ function isStructuredAnswerError(error) {
     && ['ANSWER_PROVIDER_INVALID_RESPONSE', 'ANSWER_PROVIDER_EMPTY_RESPONSE'].includes(error.code);
 }
 
-async function generateAnswer(question, matches, conversationHistory = null, { disableFallback = false } = {}) {
+async function generateAnswer(question, matches, conversationHistory = null, options = {}) {
+  const { disableFallback = false, courseContext = null } = options || {};
+
   if (!matches.length) {
     return buildTemplateAnswerResult(question, matches);
   }
@@ -396,7 +494,7 @@ async function generateAnswer(question, matches, conversationHistory = null, { d
 
   if (env.qaAnswerProvider === 'openai') {
     try {
-      const answer = await generateAnswerWithOpenAI(question, matches, conversationHistory);
+      const answer = await generateAnswerWithOpenAI(question, matches, conversationHistory, courseContext);
       return buildAnswerResult({
         ...answer,
         provider: 'openai',
@@ -420,7 +518,7 @@ async function generateAnswer(question, matches, conversationHistory = null, { d
 
   if (env.qaAnswerProvider === 'gemini') {
     try {
-      const answer = await generateAnswerWithGemini(question, matches, conversationHistory);
+      const answer = await generateAnswerWithGemini(question, matches, conversationHistory, courseContext);
       return buildAnswerResult({
         ...answer,
         provider: 'gemini',
@@ -459,6 +557,7 @@ module.exports = {
   buildTemplateAnswerResult,
   buildAnswerResult,
   parseStructuredAnswer,
+  sanitizeSuggestedFollowUps,
   isNoAnswerReply,
   NO_ANSWER_INSUFFICIENT,
   NO_ANSWER_OFF_TOPIC,

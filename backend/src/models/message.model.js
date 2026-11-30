@@ -43,6 +43,7 @@ const messageSchema = new mongoose.Schema(
     },
     errorCode: { type: String, default: null, trim: true },
     sources: { type: [sourceSchema], default: [] },
+    suggestedFollowUps: { type: [String], default: [] },
     standaloneQuestion: { type: String, default: null, trim: true },
     runtime: { type: mongoose.Schema.Types.Mixed, default: {} },
   },

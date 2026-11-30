@@ -9,6 +9,7 @@ const {
   findFaqBySimilarEmbedding,
   saveFaqEntry,
   clearFaqsForVideoCourses,
+  listCourseFaqs,
 } = require('../src/services/faqCache.service');
 
 describe('faqCache service', () => {
@@ -185,5 +186,43 @@ describe('faqCache service', () => {
 
     assert.equal(store.faqs.length, 1);
     assert.equal(String(store.faqs[0].courseId), ids.teacherCourse);
+  });
+
+  it('儲存與讀取 FAQ 時透傳 suggestedFollowUps，舊資料缺少時預設為空陣列', async () => {
+    await saveFaqEntry({
+      courseId: ids.publishedCourse,
+      question: '什麼是 JWT？',
+      answer: 'JWT 是簽章 token。',
+      matches: [],
+      clip: null,
+      suggestedFollowUps: ['JWT 的結構有哪些部分？', '如何在請求中驗證 JWT？'],
+      questionEmbedding: [1, 0, 0],
+    });
+
+    store.faqs.push({
+      _id: newObjectId(),
+      courseId: ids.publishedCourse,
+      question: '舊版 FAQ 問題',
+      normalizedQuestion: '舊版faq問題',
+      answer: '舊版答案',
+      matches: [],
+      questionEmbedding: [],
+      hitCount: 5,
+    });
+
+    const hit = await findFaqByExactQuestion({
+      courseId: ids.publishedCourse,
+      question: '什麼是 JWT？',
+    });
+    assert.deepEqual(hit.suggestedFollowUps, ['JWT 的結構有哪些部分？', '如何在請求中驗證 JWT？']);
+
+    const list = await listCourseFaqs({
+      user: { id: ids.student, role: 'student' },
+      courseId: ids.publishedCourse,
+    });
+    const legacy = list.find((item) => item.question === '舊版 FAQ 問題');
+    const saved = list.find((item) => item.question === '什麼是 JWT？');
+    assert.deepEqual(legacy.suggestedFollowUps, []);
+    assert.deepEqual(saved.suggestedFollowUps, ['JWT 的結構有哪些部分？', '如何在請求中驗證 JWT？']);
   });
 });

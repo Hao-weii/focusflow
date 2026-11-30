@@ -1754,4 +1754,135 @@ describe('LINE 審查修正回歸', () => {
       assert.equal(result.status, 200);
     });
   });
+
+  describe('延伸追問 Quick Reply', () => {
+    const {
+      attachFollowUpQuickReply,
+      formatQuickReplyLabel,
+    } = require('../src/services/line.service');
+    const { NO_ANSWER_INSUFFICIENT } = require('../src/services/answerGeneration.service');
+
+    it('formatQuickReplyLabel 在 20 字元內保留原字，超過時截斷為 19 字加省略號', () => {
+      assert.equal(formatQuickReplyLabel('角色權限怎麼設計？'), '角色權限怎麼設計？');
+      const exact20 = '一二三四五六七八九十一二三四五六七八九十';
+      assert.equal(formatQuickReplyLabel(exact20), exact20);
+      const over20 = '一二三四五六七八九十一二三四五六七八九十一二三';
+      assert.equal(formatQuickReplyLabel(over20), '一二三四五六七八九十一二三四五六七八九…');
+      assert.equal([...formatQuickReplyLabel(over20)].length, 20);
+    });
+
+    it('attachFollowUpQuickReply 附加在最後一則訊息、保留既有項目且不超過 13 項，拒答或空陣列不附加', () => {
+      const longFollowUp = '請問課程中提到的角色權限控管與認證流程有什麼具體差異？';
+      const baseMessages = [
+        { type: 'text', text: '第一則' },
+        {
+          type: 'text',
+          text: '最後一則',
+          quickReply: {
+            items: Array.from({ length: 12 }, (_, index) => ({
+              type: 'action',
+              action: { type: 'message', label: `舊選項${index + 1}`, text: `舊選項${index + 1}` },
+            })),
+          },
+        },
+      ];
+
+      const merged = attachFollowUpQuickReply(baseMessages, {
+        answer: '正常回答。',
+        answerStatus: { status: 'answered' },
+        suggestedFollowUps: [longFollowUp, '第二個追問不會超過上限？'],
+      });
+
+      assert.equal(merged[0].quickReply, undefined);
+      assert.equal(merged[1].quickReply.items.length, 13);
+      const added = merged[1].quickReply.items[12];
+      assert.equal(added.type, 'action');
+      assert.equal(added.action.type, 'message');
+      assert.equal(added.action.text, longFollowUp);
+      assert.equal([...added.action.label].length, 20);
+      assert.ok(added.action.label.endsWith('…'));
+
+      const noAnswerMessages = attachFollowUpQuickReply([{ type: 'text', text: NO_ANSWER_INSUFFICIENT }], {
+        answer: NO_ANSWER_INSUFFICIENT,
+        answerStatus: { status: 'no_answer' },
+        suggestedFollowUps: ['不應附加的追問？'],
+      });
+      assert.equal(noAnswerMessages[0].quickReply, undefined);
+
+      const emptyMessages = attachFollowUpQuickReply([{ type: 'text', text: '回答' }], {
+        answer: '正常回答。',
+        suggestedFollowUps: [],
+      });
+      assert.equal(emptyMessages[0].quickReply, undefined);
+    });
+
+    it('LINE 問答收到 suggestedFollowUps 時，Flex 與純文字備援回覆皆附加 Quick Reply', async () => {
+      const student = store.users.find((user) => user._id === ids.student);
+      student.activeCourseId = ids.publishedCourse;
+      env.lineChannelAccessToken = 'quick-reply-test-token';
+      env.qaAnswerProvider = 'gemini';
+      env.geminiApiKey = 'gemini-test-key';
+      const originalFetch = global.fetch;
+      const sentMessages = [];
+      let rejectFlex = false;
+
+      global.fetch = async (url, options) => {
+        const target = String(url);
+        if (target.startsWith('https://generativelanguage.googleapis.com/')) {
+          return {
+            ok: true,
+            async text() {
+              return JSON.stringify({
+                candidates: [{
+                  content: {
+                    parts: [{
+                      text: JSON.stringify({
+                        answer: '課程說明系統使用 JWT 驗證。',
+                        supportingEvidenceIds: ['S1'],
+                        suggestedFollowUps: [
+                          '請問角色權限控管在課程中是如何具體實作的呢？',
+                          '驗證失敗會回什麼？',
+                        ],
+                      }),
+                    }],
+                  },
+                }],
+              });
+            },
+          };
+        }
+        if (target.startsWith('https://api.line.me/')) {
+          if (target.endsWith('/chat/loading/start')) return { ok: true, text: async () => '' };
+          const body = JSON.parse(options.body);
+          sentMessages.push(body.messages);
+          if (rejectFlex && body.messages[0]?.type === 'flex') {
+            return { ok: false, status: 400, text: async () => '{"message":"flex rejected"}' };
+          }
+          return { ok: true, text: async () => '{}' };
+        }
+        return originalFetch(url, options);
+      };
+
+      try {
+        const flexRes = await postLineText(serverContext.baseUrl, 'What does the course say about JWT?');
+        assert.equal(flexRes.body.data.results[0].replyFormat, 'flex');
+        const flexLast = sentMessages.at(-1).at(-1);
+        assert.equal(flexLast.type, 'flex');
+        assert.equal(flexLast.quickReply.items.length, 2);
+        assert.equal(flexLast.quickReply.items[0].action.text, '請問角色權限控管在課程中是如何具體實作的呢？');
+        assert.equal([...flexLast.quickReply.items[0].action.label].length, 20);
+        assert.equal(flexLast.quickReply.items[1].action.label, '驗證失敗會回什麼？');
+        assert.equal(flexLast.quickReply.items[1].action.text, '驗證失敗會回什麼？');
+
+        rejectFlex = true;
+        const textRes = await postLineText(serverContext.baseUrl, 'How does JWT work?');
+        assert.equal(textRes.body.data.results[0].replyFormat, 'text');
+        const textLast = sentMessages.at(-1).at(-1);
+        assert.equal(textLast.type, 'text');
+        assert.equal(textLast.quickReply.items.length, 2);
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+  });
 });

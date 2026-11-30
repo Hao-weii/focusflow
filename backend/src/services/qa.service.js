@@ -1035,6 +1035,7 @@ function buildQaResponse({
   answer,
   matches,
   supportingEvidenceIds,
+  suggestedFollowUps = [],
   clip,
   runtime,
   scopedVideos,
@@ -1065,6 +1066,9 @@ function buildQaResponse({
     citations,
     answerStatus: buildAnswerStatus(runtime, citations, { noAnswerReply }),
     clip: noAnswerReply ? null : clip,
+    suggestedFollowUps: noAnswerReply
+      ? []
+      : (Array.isArray(suggestedFollowUps) ? suggestedFollowUps : []),
     runtime,
   };
 }
@@ -1226,6 +1230,7 @@ async function respondFromFaqCache({
     answer: faq.answer,
     matches,
     supportingEvidenceIds,
+    suggestedFollowUps: Array.isArray(faq.suggestedFollowUps) ? faq.suggestedFollowUps : [],
     clip: faq.clip || null,
     runtime,
     scopedVideos,
@@ -1275,7 +1280,10 @@ async function answerCurrentSegment({ user, question, source, conversationId, cu
   const runtimeSnapshot = assertCurrentSegmentRuntimeConfiguration();
   const costControl = await assertQaQuotaAvailable({ userId: user.id });
   if (onStage) onStage('writing');
-  const answerResult = await generateAnswer(question, matches, null, { disableFallback: true });
+  const answerResult = await generateAnswer(question, matches, null, {
+    disableFallback: true,
+    courseContext: { title: course?.title, description: course?.description },
+  });
   const runtime = buildQaRuntime({ runtimeSnapshot, courseSummary: buildCourseBridgeSummary(course, scopedVideos),
     searchableSegmentCount: matches.length, matchStatus: 'matched',
     searchDiagnostics: { searchBackendUsed: 'current_segment', scoringMode: 'position', fallbacks: [] }, answerResult });
@@ -1288,6 +1296,7 @@ async function answerCurrentSegment({ user, question, source, conversationId, cu
   await recordQuestion({ userId: user.id, courseId: course._id, question, answer: answerResult.text,
     status: noAnswer ? QUESTION_STATUSES.NO_MATCH : QUESTION_STATUSES.ANSWERED, source, matches, runtime, sourceUsageLogId: usage?._id });
   return buildQaResponse({ answer: answerResult.text, matches, supportingEvidenceIds: answerResult.supportingEvidenceIds,
+    suggestedFollowUps: answerResult.suggestedFollowUps,
     clip: null, runtime, scopedVideos, courseId: course._id });
 }
 
@@ -1798,7 +1807,9 @@ async function askQuestion({
   // Citation/clip 必須以答案實際採用的 evidence 為準，不能再固定取 retrieval Top1。
   const generationStartedAt = Date.now();
   if (onStage) onStage('writing');
-  const answerResult = await generateAnswer(trimmedQuestion, matches, conversationHistory);
+  const answerResult = await generateAnswer(trimmedQuestion, matches, conversationHistory, {
+    courseContext: { title: course?.title, description: course?.description },
+  });
   stageLatency.generationLatencyMs = Date.now() - generationStartedAt;
   const noAnswerReply = isNoAnswerReply(answerResult.text);
   const supportingMatches = noAnswerReply
@@ -1920,6 +1931,7 @@ async function askQuestion({
           // 影像片段存進去會讓快取永遠驗證失敗。命中快取時因此不附影像 citation。
           matches: markFaqAnswerEvidence(supportingMatches),
           clip: resultClip,
+          suggestedFollowUps: answerResult.suggestedFollowUps,
           questionEmbedding: queryVector,
         })
       : Promise.resolve(),
@@ -1935,6 +1947,7 @@ async function askQuestion({
     answer: answerResult.text,
     matches: responseMatches,
     supportingEvidenceIds: responseEvidenceIds,
+    suggestedFollowUps: answerResult.suggestedFollowUps,
     clip: resultClip,
     runtime,
     scopedVideos,

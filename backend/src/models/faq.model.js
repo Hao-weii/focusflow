@@ -35,6 +35,10 @@ const faqSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: null,
     },
+    suggestedFollowUps: {
+      type: [String],
+      default: [],
+    },
     questionEmbedding: {
       type: [Number],
       default: [],

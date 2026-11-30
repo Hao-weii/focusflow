@@ -2274,6 +2274,12 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .qa-course-faqs > span { display: block; font-size: 12px; color: rgba(255,255,255,.5); }
 .qa-course-faqs .qa-starter-questions { margin-top: 8px; }
 
+/* 學生問答：最新一則已完成回答下方的延伸追問按鈕列。 */
+.qa-follow-ups { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.qa-follow-ups > span { display: block; font-size: 11px; font-weight: 700; color: rgba(255,255,255,.42); letter-spacing: .06em; }
+.qa-follow-ups .qa-starter-questions { justify-content: flex-start; margin-top: 8px; }
+.qa-follow-ups .qa-starter-questions button { padding: 7px 11px; font-size: 12px; text-align: left; }
+
 /* 通知框（管理員）：通知／發布公告／已發布切換列，底線標示目前分頁。 */
 /* 三個分頁平均分配整列寬度。 */
 .notif-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0; border-bottom: 1px solid rgba(0,0,0,0.08); }

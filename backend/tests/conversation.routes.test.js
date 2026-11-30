@@ -392,4 +392,71 @@ describe('conversation streaming', () => {
     assert.deepEqual(results.map((item) => item.status).sort(), [200, 409]);
     assert.equal(store.messages.length, 2);
   });
+
+  it('persists and serializes suggestedFollowUps on assistant messages and defaults legacy messages to empty array', async () => {
+    env.qaAnswerProvider = 'gemini';
+    env.geminiApiKey = 'gemini-test-key';
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(context.baseUrl)) return originalFetch(url, options);
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    answer: '課程以 JWT 進行身份驗證。',
+                    supportingEvidenceIds: ['S1'],
+                    suggestedFollowUps: ['角色權限怎麼設計？', '驗證失敗會怎樣？'],
+                  }),
+                }],
+              },
+            }],
+          });
+        },
+      };
+    };
+
+    const token = await loginAs(context.baseUrl, 'student@focusflow.local', 'Student123!');
+    const created = await jsonRequest(context.baseUrl, '/api/v1/conversations', {
+      method: 'POST', token, body: { courseId: ids.publishedCourse },
+    });
+    const conversationId = created.body.data.id;
+
+    const answered = await jsonRequest(
+      context.baseUrl,
+      `/api/v1/conversations/${conversationId}/messages`,
+      { method: 'POST', token, body: { content: 'What does the course say about JWT authentication?' } },
+    );
+
+    assert.equal(answered.status, 201);
+    assert.deepEqual(answered.body.data.suggestedFollowUps, ['角色權限怎麼設計？', '驗證失敗會怎樣？']);
+    assert.deepEqual(
+      answered.body.data.assistantMessage.suggestedFollowUps,
+      ['角色權限怎麼設計？', '驗證失敗會怎樣？'],
+    );
+
+    // 模擬舊資料庫訊息沒有 suggestedFollowUps 欄位
+    store.messages.push({
+      _id: newObjectId(),
+      conversationId,
+      role: 'assistant',
+      content: '舊版回覆',
+      status: 'completed',
+      sources: [],
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+      updatedAt: new Date(Date.now() + 1000).toISOString(),
+    });
+
+    const listed = await jsonRequest(
+      context.baseUrl,
+      `/api/v1/conversations/${conversationId}/messages`,
+      { token },
+    );
+    assert.equal(listed.status, 200);
+    const messages = listed.body.data.messages;
+    assert.deepEqual(messages[1].suggestedFollowUps, ['角色權限怎麼設計？', '驗證失敗會怎樣？']);
+    assert.deepEqual(messages[2].suggestedFollowUps, []);
+  });
 });

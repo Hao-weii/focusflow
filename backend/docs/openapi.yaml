@@ -2263,6 +2263,11 @@ paths:
                                 type: object
                             hitCount:
                               type: integer
+                            suggestedFollowUps:
+                              description: 依據課程教材片段產生的延伸追問建議（0～2 題）；舊資料缺少時預設為空陣列。
+                              type: array
+                              items:
+                                type: string
                             lastHitAt:
                               type: [string, 'null']
                               format: date-time
@@ -2653,7 +2658,22 @@ paths:
       summary: 取得 conversation messages
       operationId: listConversationMessages
       responses:
-        '200': { description: Conversation messages retrieved }
+        '200':
+          description: Conversation messages retrieved
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          messages:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ConversationMessage'
         '401': { $ref: '#/components/responses/UnauthorizedError' }
         '403': { $ref: '#/components/responses/ForbiddenError' }
         '404': { description: Conversation not found }
@@ -2674,7 +2694,12 @@ paths:
                 videoId: { $ref: '#/components/schemas/ObjectId' }
                 positionSec: { type: number, minimum: 0, description: 播放位置秒數 }
       responses:
-        '201': { description: Message answered }
+        '201':
+          description: Message answered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationMessageAnswerResponse'
         '400': { description: 'Validation error or CURRENT_SEGMENT_UNAVAILABLE when position or authorized segment is unavailable' }
         '401': { $ref: '#/components/responses/UnauthorizedError' }
         '403': { $ref: '#/components/responses/ForbiddenError' }
@@ -2742,7 +2767,12 @@ paths:
           required: true
           schema: { $ref: '#/components/schemas/ObjectId' }
       responses:
-        '200': { description: Message retry completed }
+        '200':
+          description: Message retry completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationMessageAnswerResponse'
         '401': { $ref: '#/components/responses/UnauthorizedError' }
         '403': { $ref: '#/components/responses/ForbiddenError' }
         '404': { description: Conversation or user message not found }
@@ -10934,8 +10964,88 @@ components:
                   anyOf:
                     - $ref: '#/components/schemas/QaClip'
                     - type: 'null'
+                suggestedFollowUps:
+                  description: 僅依據本次提供之課程教材片段產生的 0～2 個繁體中文延伸追問；拒答或範本降級時為空陣列。
+                  type: array
+                  items:
+                    type: string
                 runtime:
                   $ref: '#/components/schemas/QaRuntime'
+    ConversationMessage:
+      description: 多輪對話中的單則訊息（user 或 assistant）。
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ObjectId'
+        conversationId:
+          $ref: '#/components/schemas/ObjectId'
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        status:
+          type: string
+          enum: [pending, completed, failed]
+        replyToMessageId:
+          anyOf:
+            - $ref: '#/components/schemas/ObjectId'
+            - type: 'null'
+        errorCode:
+          type: [string, 'null']
+        sources:
+          type: array
+          items:
+            type: object
+        suggestedFollowUps:
+          description: 依據本次教材片段產生的延伸追問建議（0～2 題）；非正常回答或舊訊息預設為空陣列。
+          type: array
+          items:
+            type: string
+        standaloneQuestion:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ConversationMessageAnswerResponse:
+      description: 傳送或重試 conversation message 的成功回應 envelope。
+      allOf:
+        - $ref: '#/components/schemas/SuccessBase'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: object
+              properties:
+                conversationId:
+                  $ref: '#/components/schemas/ObjectId'
+                userMessage:
+                  $ref: '#/components/schemas/ConversationMessage'
+                assistantMessage:
+                  $ref: '#/components/schemas/ConversationMessage'
+                answer:
+                  type: string
+                sources:
+                  type: array
+                  items:
+                    type: object
+                suggestedFollowUps:
+                  description: 同 assistantMessage.suggestedFollowUps，提供 0～2 個延伸追問建議。
+                  type: array
+                  items:
+                    type: string
+                standaloneQuestion:
+                  type: [string, 'null']
+                requiresContext:
+                  type: boolean
+                runtime:
+                  type: object
+                failed:
+                  type: boolean
     LineWebhookResponse:
       description: "`/api/v1/line/webhook` 的成功回應 envelope。"
       allOf:

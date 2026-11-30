@@ -877,4 +877,103 @@ describe('qa service', () => {
       global.fetch = originalFetch;
     }
   });
+
+  it('passes courseContext to Gemini, returns suggestedFollowUps, and preserves them across FAQ cache hits', async () => {
+    const course = store.courses.find((item) => item._id === ids.publishedCourse);
+    course.description = '本課程涵蓋 JWT 驗證與角色權限控管。';
+    for (const seg of store.videoSegments) {
+      if (String(seg.courseId) === String(ids.publishedCourse)) {
+        seg.embedding = Array.from({ length: env.qaMockEmbeddingDimensions }, () => 0.25);
+      }
+    }
+
+    env.qaAnswerProvider = 'gemini';
+    env.geminiApiKey = 'gemini-test-key';
+    const previousFaqEnabled = env.faqCacheEnabled;
+    env.faqCacheEnabled = true;
+
+    let geminiCalls = 0;
+    let capturedBody = '';
+    global.fetch = async (_url, options) => {
+      geminiCalls += 1;
+      capturedBody = options.body;
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    answer: '課程說明系統使用 JWT 進行身份驗證。',
+                    supportingEvidenceIds: ['S1'],
+                    suggestedFollowUps: ['角色權限控管如何搭配 JWT？'],
+                  }),
+                }],
+              },
+            }],
+          });
+        },
+      };
+    };
+
+    try {
+      const first = await askQuestion({
+        user: { id: ids.student, role: 'student' },
+        courseId: ids.publishedCourse,
+        question: '課程怎麼介紹 JWT？',
+        source: 'service-test',
+      });
+
+      assert.equal(geminiCalls, 1);
+      assert.match(capturedBody, new RegExp(course.title));
+      assert.match(capturedBody, /本課程涵蓋 JWT 驗證與角色權限控管/);
+      assert.deepEqual(first.suggestedFollowUps, ['角色權限控管如何搭配 JWT？']);
+      assert.equal(store.faqs.length, 1);
+      assert.deepEqual(store.faqs[0].suggestedFollowUps, ['角色權限控管如何搭配 JWT？']);
+
+      const cached = await askQuestion({
+        user: { id: ids.student, role: 'student' },
+        courseId: ids.publishedCourse,
+        question: '課程怎麼介紹 JWT？',
+        source: 'service-test',
+      });
+
+      assert.equal(geminiCalls, 1);
+      assert.equal(cached.runtime.faqCache.hit, true);
+      assert.deepEqual(cached.suggestedFollowUps, ['角色權限控管如何搭配 JWT？']);
+
+      // 模擬舊 FAQ 缺少 suggestedFollowUps 欄位時安全退回空陣列
+      delete store.faqs[0].suggestedFollowUps;
+      const legacyCached = await askQuestion({
+        user: { id: ids.student, role: 'student' },
+        courseId: ids.publishedCourse,
+        question: '課程怎麼介紹 JWT？',
+        source: 'service-test',
+      });
+      assert.equal(legacyCached.runtime.faqCache.hit, true);
+      assert.deepEqual(legacyCached.suggestedFollowUps, []);
+    } finally {
+      env.faqCacheEnabled = previousFaqEnabled;
+    }
+  });
+
+  it('returns empty suggestedFollowUps for template answers and no-searchable-segment responses', async () => {
+    const templateResult = await askQuestion({
+      user: { id: ids.student, role: 'student' },
+      courseId: ids.publishedCourse,
+      question: 'Tell me about JWT authentication.',
+      source: 'service-test',
+    });
+    assert.deepEqual(templateResult.suggestedFollowUps, []);
+
+    store.videoSegments.length = 0;
+    const emptyResult = await askQuestion({
+      user: { id: ids.student, role: 'student' },
+      courseId: ids.publishedCourse,
+      question: 'Tell me about JWT authentication.',
+      source: 'service-test',
+    });
+    assert.deepEqual(emptyResult.suggestedFollowUps, []);
+  });
 });
