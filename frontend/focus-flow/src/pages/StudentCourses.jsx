@@ -308,6 +308,7 @@ function AskTAButton({ courseId, courseName, variant = 'list' }) {
   }, [pos]);
 
   const isDetail = variant === 'detail';
+  const isInline = variant === 'inline';
 
   async function handleClick(e) {
     e.stopPropagation();
@@ -328,10 +329,10 @@ function AskTAButton({ courseId, courseName, variant = 'list' }) {
         type="button"
         aria-expanded={Boolean(pos)}
         onClick={handleClick}
-        className={isDetail ? 'btn-primary' : 'btn-ask-ta'}
+        className={isDetail ? 'btn-primary' : isInline ? 'qa-line-link' : 'btn-ask-ta'}
         style={isDetail ? { background: '#06C755', padding: '10px 20px', fontSize: 13, flexShrink: 0 } : { flexShrink: 0 }}
       >
-        <Ic n="chat" s={isDetail ? 14 : 13} /> 詢問助教
+        <Ic n="chat" s={isDetail ? 14 : isInline ? 12 : 13} /> {isInline ? '改用 LINE 問助教' : '詢問助教'}
       </button>
 
       {pos && createPortal(
@@ -537,7 +538,7 @@ function resizeQuestionInput(input) {
   input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
 }
 
-function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compact = false, getPlaybackPosition, positionAvailable = false }) {
+function QAPanel({ courseId, courseName = '', videos = [], onJumpToVideo, activeSourceKey, compact = false, getPlaybackPosition, positionAvailable = false }) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading]   = useState(false);
   const [retryingMessageId, setRetryingMessageId] = useState(null);
@@ -868,10 +869,12 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
       ) : (
       <div className="qa-conversation-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: '#F14F21', letterSpacing: '.06em' }}>AI 問答</div>
+        {/* 只放兩顆圖示按鈕，面板拖窄也不會擠；詢問助教移到輸入框下方。 */}
+        <div className="qa-header-actions">
         {/* 選單是按鈕的定位錨點內的子元素，對齊按鈕右下，浮在對話內容上方 */}
         <span className="qa-history-anchor">
-          <button ref={historyButtonRef} type="button" className="study-control qa-history-toggle" aria-haspopup="menu" aria-expanded={historyOpen} aria-controls="qa-history" onClick={() => setHistoryOpen(!historyOpen)}>
-            最近對話 {historyOpen ? '▴' : '▾'}
+          <button ref={historyButtonRef} type="button" className="qa-icon-btn" aria-label="最近對話" title="最近對話" aria-haspopup="menu" aria-expanded={historyOpen} aria-controls="qa-history" onClick={() => setHistoryOpen(!historyOpen)}>
+            <Ic n="history" s={16} />
           </button>
           {historyOpen && (
             <div id="qa-history" ref={historyMenuRef} className="qa-history-menu" role="menu" aria-label="最近對話" onKeyDown={handleHistoryMenuKeyDown}>
@@ -888,9 +891,10 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
             </div>
           )}
         </span>
-        <button type="button" onClick={startNewConversation} disabled={loading} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid rgba(241,79,33,0.35)', background: 'transparent', color: '#F14F21', cursor: 'pointer', fontSize: 11, fontWeight: 700 }}>
-          ＋ 新對話
+        <button type="button" className="qa-icon-btn" aria-label="新對話" title="新對話" onClick={startNewConversation} disabled={loading}>
+          <Ic n="edit" s={16} />
         </button>
+        </div>
       </div>
       )}
       {compact && historyOpen && (
@@ -911,10 +915,10 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
       )}
       <div ref={messageListRef} className="qa-message-list" aria-live="polite">
         {messages.length === 0 && !awaitingAnswer && (
-          <div className="qa-empty-state">邊看影片，邊釐清問題。<br /><span>回答中的來源可直接跳轉影片，對話會留在原處。</span>
+          <div className="qa-empty-state"><span>邊看影片，邊釐清問題。回答中的來源可直接跳轉影片，對話會留在原處。</span>
             {(positionAvailable || SHOW_STARTER_QUESTIONS) && !loading && (
               <div className="qa-starter-questions">
-                {positionAvailable && <button type="button" onClick={askCurrentSegment}>這段在講什麼</button>}
+                {positionAvailable && <button type="button" onClick={askCurrentSegment}><Ic n="sparkle" s={13} />這段在講什麼</button>}
                 {SHOW_STARTER_QUESTIONS && STARTER_QUESTIONS.map((starter) => (
                   <button key={starter} type="button" onClick={() => ask(null, starter)}>{starter}</button>
                 ))}
@@ -924,7 +928,7 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
               <div className="qa-course-faqs">
                 <span>同學常問</span>
                 <div className="qa-starter-questions">
-                  {courseFaqs.map((faq) => (
+                  {courseFaqs.slice(0, 3).map((faq) => (
                     <button key={faq.id} type="button" onClick={() => ask(null, faq.question)}>{faq.question}</button>
                   ))}
                 </div>
@@ -1080,10 +1084,13 @@ function QAPanel({ courseId, videos = [], onJumpToVideo, activeSourceKey, compac
             {loading ? '回答中…' : '送出'}
           </button>
         </form>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 6, fontSize: 11, color: questionTooLong ? '#ff6b6b' : 'rgba(255,255,255,0.4)' }}>
-          <span>{questionTooLong ? `超過 ${MAX_QUESTION_LENGTH} 字，請精簡問題` : askOptions?.dailyUsage
-            ? `今日還可提問 ${askOptions.dailyUsage.remaining}／${askOptions.dailyUsage.limit} 次（含 LINE）` : ''}</span>
-          <span aria-live="polite">{questionLength} / {MAX_QUESTION_LENGTH}</span>
+        <div className="qa-input-meta" style={{ color: questionTooLong ? '#ff6b6b' : 'rgba(255,255,255,0.4)' }}>
+          {questionTooLong ? <span>超過 {MAX_QUESTION_LENGTH} 字，請精簡問題</span>
+            : !compact ? <AskTAButton courseId={courseId} courseName={courseName} variant="inline" /> : <span />}
+          <span aria-live="polite">
+            {!questionTooLong && askOptions?.dailyUsage && <span title="含 LINE 提問">今日剩 {askOptions.dailyUsage.remaining} 次 · </span>}
+            {questionLength} / {MAX_QUESTION_LENGTH}
+          </span>
         </div>
       </div>
     </div>
@@ -1127,13 +1134,12 @@ export default function StudentCourses() {
   const [playlistOpen, setPlaylistOpen] = useState(false);
   const [playerExpanded, setPlayerExpanded] = useState(false);
   const [videoWidth, setVideoWidth] = useState(38);
-  // 手機版（≤768px）：影片清單與「⋯」選單改用底部抽屜，桌面版維持並排與下拉清單。
+  // 手機版（≤768px）：影片清單改成影片下方的分頁，「⋯」選單用底部抽屜；桌面版維持並排與下拉清單。
   const compact = useCompactLayout();
-  const [videoSheetOpen, setVideoSheetOpen] = useState(false);
+  // 手機版影片下方的分頁：AI 問答／影片清單，各占一半寬度。
+  const [mobileTab, setMobileTab] = useState('qa');
   const [moreOpen, setMoreOpen] = useState(false);
   const [askTAOpen, setAskTAOpen] = useState(false);
-  // 影片清單抽屜可由「切換」或影片名稱開啟，關閉後回到實際觸發的按鈕。
-  const playlistTriggerRef = useRef(null);
   const moreButtonRef = useRef(null);
   const studyGridRef = useRef(null);
   const [progressByCourse, setProgressByCourse] = useState({});
@@ -1188,7 +1194,7 @@ export default function StudentCourses() {
     setPlayingVid(index);
     setSeekRequest(null);
     setPlaylistOpen(false);
-    setVideoSheetOpen(false);
+    setMobileTab('qa');
   }
 
   useEffect(() => {
@@ -1280,7 +1286,7 @@ export default function StudentCourses() {
 
     const playingLabel = playing ? formatVideoLabel({}, playing) : '尚未選擇影片';
     const playlistTriggerProps = compact
-      ? { 'aria-haspopup': 'dialog', 'aria-expanded': videoSheetOpen, onClick: (event) => { playlistTriggerRef.current = event.currentTarget; setVideoSheetOpen(true); } }
+      ? { 'aria-expanded': mobileTab === 'videos', 'aria-controls': 'course-playlist-mobile', onClick: () => setMobileTab(mobileTab === 'videos' ? 'qa' : 'videos') }
       : { 'aria-expanded': playlistOpen, 'aria-controls': 'course-playlist', onClick: () => setPlaylistOpen(!playlistOpen) };
     const playlistItems = vLoading ? (
       <div style={{ color: 'rgba(255,255,255,0.3)', fontSize: 13, padding: '20px 0' }}>載入中…</div>
@@ -1316,7 +1322,6 @@ export default function StudentCourses() {
             {/* 電腦版「詢問助教」緊接在課程名稱右側，不再推到最右邊壓在問答區上方 */}
             <div className="course-study-title-row">
               <div className="course-study-name" style={{ fontFamily: "'Space Grotesk',sans-serif", fontSize: 16, fontWeight: 700, color: '#fff' }}>{selectedCourse.title}</div>
-              {!compact && <AskTAButton courseId={selectedCourse._id} courseName={selectedCourse.title} variant="list" />}
             </div>
             {!compact && <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.38)', marginTop: 2 }}>{videos.length} 部影片</div>}
           </div>
@@ -1325,7 +1330,7 @@ export default function StudentCourses() {
           )}
         </div>
 
-        <div ref={studyGridRef} className="course-detail-grid" style={{ '--study-video-width': `${videoWidth}fr`, '--study-chat-width': `${100 - videoWidth}fr` }}>
+        <div ref={studyGridRef} className={`course-detail-grid${compact && mobileTab === 'videos' ? ' show-videos' : ''}`} style={{ '--study-video-width': `${videoWidth}fr`, '--study-chat-width': `${100 - videoWidth}fr` }}>
           <section className={`course-media${playerExpanded ? ' player-expanded' : ''}`} aria-label="課程播放器">
             <div className="course-player">
               {playbackError ? (
@@ -1378,16 +1383,24 @@ export default function StudentCourses() {
                   <strong>{playingLabel}</strong>
                   {seekRequest?.sourceKey && <span>來源起點 {formatTime(seekRequest.startSec)}</span>}
                 </span>
-                <span className="course-playing-chevron" aria-hidden="true">{(compact ? videoSheetOpen : playlistOpen) ? '▴' : '▾'}</span>
+                <span className="course-playing-chevron" aria-hidden="true">{(compact ? mobileTab === 'videos' : playlistOpen) ? '▴' : '▾'}</span>
               </button>
               <span className="sr-only" role="status">{playing ? `目前影片：${playingLabel}` : ''}</span>
               <button type="button" className="study-control course-player-expand" aria-expanded={playerExpanded} onClick={() => setPlayerExpanded(!playerExpanded)}>{playerExpanded ? '縮小影片' : '放大影片'}</button>
-              {compact ? (
-                <button type="button" className="study-control study-switch" aria-label="切換影片" {...playlistTriggerProps}>切換</button>
-              ) : (
+              {!compact && (
                 <button type="button" className="study-control" {...playlistTriggerProps}>影片清單 {playlistOpen ? '▴' : '▾'}</button>
               )}
             </div>
+            {compact && (
+              <div className="study-tabs" role="tablist" aria-label="問答與影片清單">
+                <button type="button" role="tab" className="study-tab" aria-selected={mobileTab === 'qa'} aria-label="AI 問答" title="AI 問答" onClick={() => setMobileTab('qa')}>
+                  <Ic n="chat" s={16} /><span className="study-tab-label">AI 問答</span>
+                </button>
+                <button type="button" role="tab" className="study-tab" aria-selected={mobileTab === 'videos'} aria-controls="course-playlist-mobile" aria-label="影片清單" title="影片清單" onClick={() => setMobileTab('videos')}>
+                  <Ic n="list" s={16} /><span className="study-tab-label">影片清單</span>
+                </button>
+              </div>
+            )}
             {!compact && (
             <div id="course-playlist" className="course-playlist scrl" hidden={!playlistOpen}>
             {playlistItems}
@@ -1421,14 +1434,13 @@ export default function StudentCourses() {
               setVideoWidth((value) => event.key === 'Home' ? 25 : event.key === 'End' ? 60 : Math.max(25, Math.min(60, value + (event.key === 'ArrowLeft' ? -2 : 2))));
             }}
           />
-          <QAPanel key={selectedCourse._id} courseId={selectedCourse._id} videos={videos} onJumpToVideo={jumpToVideo} activeSourceKey={seekRequest?.sourceKey} compact={compact} getPlaybackPosition={getPlaybackPosition} positionAvailable={positionAvailable} />
+          {/* 切到影片清單分頁時只隱藏問答區，不卸載，對話狀態保留 */}
+          <QAPanel key={selectedCourse._id} courseId={selectedCourse._id} courseName={selectedCourse.title} videos={videos} onJumpToVideo={jumpToVideo} activeSourceKey={seekRequest?.sourceKey} compact={compact} getPlaybackPosition={getPlaybackPosition} positionAvailable={positionAvailable} />
+          {compact && mobileTab === 'videos' && (
+            <div id="course-playlist-mobile" className="course-playlist-mobile course-playlist-sheet scrl" role="tabpanel" aria-label="影片清單">{playlistItems}</div>
+          )}
         </div>
 
-        {compact && videoSheetOpen && (
-          <BottomSheet title="影片清單" onClose={() => setVideoSheetOpen(false)} returnFocusRef={playlistTriggerRef}>
-            <div className="course-playlist-sheet">{playlistItems}</div>
-          </BottomSheet>
-        )}
         {compact && moreOpen && (
           <BottomSheet title="更多" onClose={() => { setMoreOpen(false); setAskTAOpen(false); }} returnFocusRef={moreButtonRef}>
             <div className="sheet-list">

@@ -1530,7 +1530,23 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .qa-history-toggle { margin-left: auto; }
 .qa-conversation-header { flex-wrap: wrap; }
 .qa-empty-state { padding: 30px 8px; color: rgba(255,255,255,.8); font-size: 14px; line-height: 1.9; }
-.qa-empty-state span { font-size: 12px; color: rgba(255,255,255,.5); }
+.qa-empty-state > span { display: block; font-size: 12px; color: rgba(255,255,255,.5); }
+/* AI 問答標題列只放圖示按鈕，面板拖窄也不換行 */
+.qa-header-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.qa-header-actions .qa-history-anchor { margin-left: 0; }
+.qa-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.65); cursor: pointer; }
+.qa-icon-btn:hover, .qa-icon-btn[aria-expanded="true"] { background: rgba(255,255,255,.08); color: #fff; }
+.qa-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.qa-input-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; }
+.qa-line-link { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none; color: rgba(255,255,255,.5); font: inherit; font-size: 11px; cursor: pointer; }
+.qa-line-link:hover { color: #06C755; }
+/* 手機版影片下方分頁：各占一半；分頁太窄時只留圖示 */
+.study-tabs { display: grid; grid-template-columns: 1fr 1fr; container-type: inline-size; border-bottom: 1px solid rgba(255,255,255,.1); flex-shrink: 0; }
+.study-tab { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: none; color: rgba(255,255,255,.5); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.study-tab[aria-selected="true"] { color: #fb9476; border-bottom-color: #F14F21; font-weight: 700; }
+@container (max-width: 220px) { .study-tab-label { display: none; } }
+.course-detail-grid.show-videos .qa-conversation-panel { display: none; }
+.course-playlist-mobile { min-height: 0; overflow-y: auto; padding-top: 4px; }
 .citation-card.citation-active { box-shadow: inset 0 0 0 1px #F14F21; }
 .citation-active-label { color: #fb9476; font-size: 11px; margin-left: 6px; }
 .citation-unavailable { color: rgba(255,255,255,.45); font-size: 11px; }
@@ -1635,8 +1651,9 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 }
 .qa-copy-answer:hover, .qa-copy-answer:focus-visible { color: #fff; border-color: #fff; }
 .qa-question-input { resize: none; overflow-y: hidden; }
-.qa-starter-questions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
-.qa-starter-questions button { padding: 9px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; background: rgba(255,255,255,.05); color: rgba(255,255,255,.9); font: inherit; cursor: pointer; }
+/* 建議問題一律靠左排，桌面與手機同尺寸，左邊緣和說明文字對齊 */
+.qa-starter-questions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+.qa-starter-questions button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 7px 12px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: transparent; color: rgba(255,255,255,.7); font: inherit; font-size: 12px; line-height: 1.5; text-align: left; cursor: pointer; }
 .qa-starter-questions button:hover, .qa-starter-questions button:focus-visible { border-color: #fff; color: #fff; }
 .qa-answer p { margin: 0 0 12px; }
 .qa-answer h3 {
@@ -2144,7 +2161,10 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
   .course-study-compact .course-study-name { font-size: 15px !important; }
   .course-study-compact .course-detail-grid { gap: 6px; }
   .course-study-compact .course-player-toolbar { gap: 6px; padding: 10px 0; }
-  .course-study-compact .course-playing-title { min-height: 44px; font-size: 12px; }
+  /* 標題列和播放器同寬，左邊對齊影片邊緣 */
+  .course-study-compact .course-player-toolbar { width: min(100%, calc(26dvh * 16 / 9)); margin-inline: auto; }
+  .course-study-compact .player-expanded .course-player-toolbar { width: 100%; }
+  .course-study-compact .course-playing-title { min-height: 44px; margin-left: 0; padding-left: 0; font-size: 11px; }
   .course-study-compact .course-player-toolbar .study-control { min-width: 44px; min-height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12px; letter-spacing: 1px;
         text-align: center; }
   .course-study-compact .study-switch { color: #fb9476; border-color: rgba(241, 79, 33, 0.4); }

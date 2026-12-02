@@ -771,10 +771,11 @@ export default function TeacherCourses() {
 
                   {open && (
                     <div style={{ padding: '4px 20px 18px 56px', background: 'rgba(0,0,0,0.18)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'flex-start', marginTop: 6 }}>
                         <button
                           onClick={() => setAttaching(course)}
-                          style={{ background: 'rgba(165,180,252,0.08)', border: '1px solid rgba(165,180,252,0.3)', borderRadius: 8, color: '#a5b4fc', padding: '5px 12px', fontSize: 11, cursor: 'pointer' }}
+                          type="button"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#F14F21', border: '1px solid #F14F21', borderRadius: 8, color: '#fff', padding: '5px 12px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
                         >
                           <Ic n="link" s={11} /> 掛載既有影片
                         </button>
