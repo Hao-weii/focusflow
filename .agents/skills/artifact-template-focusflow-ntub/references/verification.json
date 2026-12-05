@@ -1,0 +1,36 @@
+{
+  "document": "C:\\Users\\User\\Documents\\GitHub\\focusflow\\docs\\00_Deliverables\\System_Manual\\templates\\複評系統手冊-v1-0\\系統手冊文件範本-v1-0.docx",
+  "sha256": "1f9b96e811e85feb2de7af152f67f639afab6b4164f02853904454e0e8b9409f",
+  "chapters": [
+    "第1章 前言",
+    "第2章 營運計畫",
+    "第3章 系統規格",
+    "第4章 專案時程與組織分工",
+    "第5章 需求模型",
+    "第6章 設計模型",
+    "第7章 實作模型",
+    "第8章 資料庫設計",
+    "第9章 程式",
+    "第10章 測試模型",
+    "第11章 操作手冊",
+    "第12章 使用手冊",
+    "第13章 感想",
+    "第14章 參考資料"
+  ],
+  "pdf_pages": 21,
+  "sections": 3,
+  "original_sources_unchanged": 6,
+  "native_footnotes": 1,
+  "toc_fields": 3,
+  "ai_reference_fields": [
+    "NOTEREF AIUse001",
+    "PAGEREF AIUse001"
+  ],
+  "note_or_record_pdf_pages": [
+    6,
+    20
+  ],
+  "render_engine": "Microsoft Word PDF export + bundled pypdfium2",
+  "packaged_renderer": "unavailable: Windows bundle libreOfficeVersion=null; soffice.exe absent",
+  "visual_review": "all 21 final pages inspected; no clipped text, broken tables, missing glyphs or footnote mismatches"
+}

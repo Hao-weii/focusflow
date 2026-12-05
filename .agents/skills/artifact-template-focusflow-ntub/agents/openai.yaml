@@ -1,0 +1,7 @@
+interface:
+  display_name: "FocusFlow NTUB 複評系統手冊"
+  short_description: "Create documents with the FocusFlow NTUB 複評系統手冊 template"
+  icon_large: "./assets/preview.png"
+  default_prompt: "Use $artifact-template-focusflow-ntub to create a document with this template."
+policy:
+  allow_implicit_invocation: true
