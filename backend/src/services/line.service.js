@@ -14,6 +14,7 @@ const { contextualizeQuestion } = require('./contextualQuestion.service');
 const { recordUsage } = require('./usageLog.service');
 const { recordQuestion } = require('./questionRecording.service');
 const { rateAnswer } = require('./answerRating.service');
+const { listPublishedQuizLinks } = require('./quiz.service');
 const {
   QUESTION_STATUSES,
   QUESTION_SOURCES,
@@ -336,6 +337,58 @@ function buildRatingButton(questionId, label, rating) {
       displayText: label,
     },
   };
+}
+
+function citedVideoKeys(qaResult) {
+  const keys = [];
+  const push = (value) => {
+    if (value == null || value === '') return;
+    keys.push(String(value._id || value));
+  };
+  for (const citation of qaResult?.citations || []) {
+    push(citation.videoId);
+    push(citation.sourceVideo?.videoId);
+    push(citation.sourceVideo?._id);
+  }
+  for (const match of qaResult?.matches || []) push(match.videoId);
+  return [...new Set(keys)];
+}
+
+function buildQuizOfferMessage(links) {
+  const buttons = (links || [])
+    .map((link) => ({ ...link, url: buildWebUrl(link.path) }))
+    .filter((link) => link.url)
+    .slice(0, 3);
+  if (!buttons.length) return null;
+  return {
+    type: 'flex',
+    altText: buttons.map((link) => `到網站作答 ${link.url}`).join(' ').slice(0, 400),
+    contents: {
+      type: 'bubble',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'md',
+        contents: [
+          { type: 'text', text: '這支影片有選擇題，請到網站作答。', wrap: true, size: 'sm', color: '#3D3D3A' },
+          ...buttons.map((link) => ({
+            type: 'button',
+            style: 'primary',
+            color: '#2B4A9B',
+            height: 'sm',
+            action: { type: 'uri', label: '到網站作答', uri: link.url },
+          })),
+        ],
+      },
+    },
+  };
+}
+
+function quizOfferTextLines(links) {
+  return (links || []).flatMap((link) => {
+    const url = buildWebUrl(link.path);
+    return url ? [`到網站作答：${url}`] : [];
+  });
 }
 
 function buildRatingFooter(questionId) {
@@ -1370,6 +1423,15 @@ async function handleQuestion(lineUserId, text, replyToken) {
     { lineConversationHistory: updatedHistory },
   );
 
+  // 已發布的選擇題不在 LINE 作答，只附上網站連結。查詢失敗時仍送出原本的回答。
+  let quizLinks = [];
+  try {
+    quizLinks = await listPublishedQuizLinks(citedVideoKeys(qaResult));
+  } catch (error) {
+    if (env.nodeEnv !== 'test') console.warn('[LINE] quiz link lookup failed.', error?.code || error?.message);
+  }
+  const quizMessage = buildQuizOfferMessage(quizLinks);
+
   // 把所有回答行用換行合併成一則訊息傳給使用者
   // AI 回答可能花了十幾秒，replyToken 過期時 deliverMessage 會改用 push 送出。
   let replyFormat = 'flex';
@@ -1378,7 +1440,10 @@ async function handleQuestion(lineUserId, text, replyToken) {
     replyResult = await deliverMessage({
       replyToken,
       lineUserId,
-      messages: [buildAnswerFlexMessage({ qaResult, courseTitle: activeCourse.title })],
+      messages: [
+        buildAnswerFlexMessage({ qaResult, courseTitle: activeCourse.title }),
+        ...(quizMessage ? [quizMessage] : []),
+      ],
     });
   } catch {
     // 卡片被 LINE 拒收（例如內容超出限制）時改送純文字，學生一定收得到答案。
@@ -1389,7 +1454,10 @@ async function handleQuestion(lineUserId, text, replyToken) {
     replyResult = await deliverMessage({
       replyToken,
       lineUserId,
-      messages: [buildTextMessage(buildQuestionSummaryLines(qaResult).join('\n'))],
+      messages: [buildTextMessage([
+        ...buildQuestionSummaryLines(qaResult),
+        ...quizOfferTextLines(quizLinks),
+      ].join('\n'))],
     });
   }
 
@@ -1767,6 +1835,8 @@ module.exports = {
   processWebhookEvents,
   buildQuestionSummaryLines,
   buildAnswerFlexMessage,
+  buildQuizOfferMessage,
+  quizOfferTextLines,
   splitAnswerParagraphs,
   buildCourseCarouselMessage,
   buildHelpMessage,

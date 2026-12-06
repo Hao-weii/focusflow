@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import { formatHeatmapRange, heatmapBarPercent } from '../pages/questionDashboardUtils';
 import { formatSummaryClock } from '../pages/summaryUtils';
+import { ACCURACY_DEFINITION, HEATMAP_DEFINITION, formatAccuracy } from '../pages/quizUtils';
 
 const overlay = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex',
@@ -18,12 +19,13 @@ export default function QuestionDashboardModal({ course, onClose }) {
   const [order, setOrder] = useState('desc');
   const [students, setStudents] = useState([]);
   const [selectedId, setSelectedId] = useState('');
-  const [detail, setDetail] = useState({ studentId: '', questions: [] });
+  const [detail, setDetail] = useState({ studentId: '', questions: [], wrongQuizItems: [] });
   const [videoId, setVideoId] = useState(course.videos?.[0]?.id || course.videos?.[0]?._id || '');
   const [heatmapState, setHeatmapState] = useState({ videoId: '', heatmap: null });
   const [unhelpful, setUnhelpful] = useState([]);
   const [error, setError] = useState('');
   const questions = detail.studentId === selectedId ? detail.questions : [];
+  const wrongQuizItems = detail.studentId === selectedId ? detail.wrongQuizItems : [];
   const heatmap = heatmapState.videoId === videoId ? heatmapState.heatmap : null;
 
   useEffect(() => {
@@ -47,7 +49,15 @@ export default function QuestionDashboardModal({ course, onClose }) {
     if (!selectedId) return undefined;
     let active = true;
     apiFetch(`/courses/${encodeURIComponent(course._id)}/question-dashboard/students/${encodeURIComponent(selectedId)}/questions`)
-      .then((response) => { if (active) setDetail({ studentId: selectedId, questions: response.data?.questions || [] }); })
+      .then((response) => {
+        if (active) {
+          setDetail({
+            studentId: selectedId,
+            questions: response.data?.questions || [],
+            wrongQuizItems: response.data?.wrongQuizItems || [],
+          });
+        }
+      })
       .catch((reason) => { if (active) setError(reason.message || '無法載入提問'); });
     return () => { active = false; };
   }, [course._id, selectedId]);
@@ -80,30 +90,47 @@ export default function QuestionDashboardModal({ course, onClose }) {
             <div className="question-dashboard-actions">
               <button type="button" onClick={() => { setSort('count'); setOrder(order === 'desc' && sort === 'count' ? 'asc' : 'desc'); }}>依提問數排序</button>
               <button type="button" onClick={() => { setSort('name'); setOrder(order === 'asc' && sort === 'name' ? 'desc' : 'asc'); }}>依姓名排序</button>
+              <button type="button" onClick={() => { setSort('accuracy'); setOrder(order === 'desc' && sort === 'accuracy' ? 'asc' : 'desc'); }}>依正確率排序</button>
             </div>
+            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: 8 }}>{ACCURACY_DEFINITION}</div>
             <table className="question-dashboard-table">
-              <thead><tr><th>學生</th><th>提問數</th></tr></thead>
+              <thead><tr><th>學生</th><th>提問數</th><th>正確率</th></tr></thead>
               <tbody>
                 {students.map((student) => (
                   <tr key={student.userId} className={selectedId === student.userId ? 'is-selected' : ''} onClick={() => setSelectedId(student.userId)}>
                     <td>{student.name}</td>
                     <td>{student.questionCount}</td>
+                    <td>{formatAccuracy(student.accuracy)}</td>
                   </tr>
                 ))}
-                {!students.length && <tr><td colSpan={2}>這門課還沒有學生。</td></tr>}
+                {!students.length && <tr><td colSpan={3}>這門課還沒有學生。</td></tr>}
               </tbody>
             </table>
             {selectedId && (
-              <ol className="question-dashboard-detail">
-                {questions.map((item) => (
-                  <li key={item.id}>
-                    <strong>{item.question}</strong>
-                    <div>{item.answer}</div>
-                    <div>{item.startSec == null ? '沒有時間點' : formatSummaryClock(item.startSec)} · {item.status === 'no_match' ? '查無依據' : '已回答'}</div>
-                  </li>
-                ))}
-                {!questions.length && <li>這位學生還沒有提問。</li>}
-              </ol>
+              <>
+                <ol className="question-dashboard-detail">
+                  {questions.map((item) => (
+                    <li key={item.id}>
+                      <strong>{item.question}</strong>
+                      <div>{item.answer}</div>
+                      <div>{item.startSec == null ? '沒有時間點' : formatSummaryClock(item.startSec)} · {item.status === 'no_match' ? '查無依據' : '已回答'}</div>
+                    </li>
+                  ))}
+                  {!questions.length && <li>這位學生還沒有提問。</li>}
+                </ol>
+                <h3 style={{ margin: '12px 0 8px', fontSize: 14 }}>答錯的測驗</h3>
+                <ol className="question-dashboard-detail">
+                  {wrongQuizItems.map((item) => (
+                    <li key={item.attemptId}>
+                      <strong>{item.question}</strong>
+                      <div>選了「{item.chosenOption}」，正確是「{item.correctOption}」</div>
+                      <div>{item.videoTitle} · {item.startSec == null ? '沒有時間點' : formatSummaryClock(item.startSec)}</div>
+                      <div>{item.explanation}</div>
+                    </li>
+                  ))}
+                  {!wrongQuizItems.length && <li>沒有最近一次仍答錯的題目。</li>}
+                </ol>
+              </>
             )}
           </section>
           <section>
@@ -111,10 +138,12 @@ export default function QuestionDashboardModal({ course, onClose }) {
             <select id="heatmap-video" className="question-dashboard-select" value={videoId} onChange={(event) => setVideoId(event.target.value)}>
               {videos.map((video) => <option key={video.id || video._id} value={video.id || video._id}>{video.title || '未命名影片'}</option>)}
             </select>
-            <div className="question-heatmap" aria-label="提問時間熱度">
-              {!heatmap?.total && <div>這支影片還沒有帶時間點的已回答提問。</div>}
+            <div className="question-heatmap" aria-label="提問與答錯時間熱度">
+              <div>{HEATMAP_DEFINITION}</div>
+              {heatmap?.total > 0 && <div>提問 {heatmap.questionTotal || 0}，答錯 {heatmap.wrongTotal || 0}</div>}
+              {!heatmap?.total && <div>這支影片還沒有帶時間點的已回答提問或答錯紀錄。</div>}
               {heatmap?.total > 0 && heatmap.bins.map((bin) => (
-                <div key={bin.startSec} className="question-heatmap-row">
+                <div key={bin.startSec} className="question-heatmap-row" title={`提問 ${bin.questionCount || 0}，答錯 ${bin.wrongCount || 0}`}>
                   <span>{formatHeatmapRange(bin.startSec, bin.endSec)}</span>
                   <div><i style={{ width: `${heatmapBarPercent(bin.count, peak)}%` }} /></div>
                   <b>{bin.count}</b>

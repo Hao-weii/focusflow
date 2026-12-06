@@ -3,6 +3,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const videoSummaryService = require('../services/videoSummary.service');
 const questionDashboardService = require('../services/questionDashboard.service');
 const answerRatingService = require('../services/answerRating.service');
+const quizService = require('../services/quiz.service');
 
 const getVideoSummary = asyncHandler(async (req, res) => {
   const summary = await videoSummaryService.getVideoSummary({
@@ -68,6 +69,65 @@ const listUnhelpfulAnswers = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'Unhelpful answers fetched.', data });
 });
 
+const getVideoQuiz = asyncHandler(async (req, res) => {
+  const quiz = await quizService.getVideoQuiz({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+  });
+  return sendSuccess(res, { message: 'Video quiz fetched.', data: { quiz } });
+});
+
+const generateVideoQuiz = asyncHandler(async (req, res) => {
+  const quiz = await quizService.generateVideoQuiz({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+  });
+  return sendSuccess(res, { message: 'Video quiz generated.', data: { quiz } });
+});
+
+const updateQuizItem = asyncHandler(async (req, res) => {
+  const result = await quizService.updateQuizItem({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+    itemId: req.params.itemId,
+    item: req.body,
+  });
+  return sendSuccess(res, { message: 'Quiz item updated.', data: result });
+});
+
+const deleteQuizItem = asyncHandler(async (req, res) => {
+  const quiz = await quizService.deleteQuizItem({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+    itemId: req.params.itemId,
+  });
+  return sendSuccess(res, { message: 'Quiz item deleted.', data: { quiz } });
+});
+
+const publishVideoQuiz = asyncHandler(async (req, res) => {
+  const quiz = await quizService.publishVideoQuiz({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+  });
+  return sendSuccess(res, { message: 'Video quiz published.', data: { quiz } });
+});
+
+const submitQuizAttempt = asyncHandler(async (req, res) => {
+  const attempt = await quizService.submitQuizAttempt({
+    user: req.user,
+    courseId: req.params.courseId,
+    videoId: req.params.videoId,
+    itemId: req.params.itemId,
+    chosenIndex: req.body?.chosenIndex,
+  });
+  return sendSuccess(res, { message: 'Quiz attempt saved.', data: { attempt } });
+});
+
 const rateAnswer = asyncHandler(async (req, res) => {
   const rating = await answerRatingService.rateAnswer({
     user: req.user,
@@ -85,5 +145,11 @@ module.exports = {
   listStudentQuestions,
   getQuestionHeatmap,
   listUnhelpfulAnswers,
+  getVideoQuiz,
+  generateVideoQuiz,
+  updateQuizItem,
+  deleteQuizItem,
+  publishVideoQuiz,
+  submitQuizAttempt,
   rateAnswer,
 };

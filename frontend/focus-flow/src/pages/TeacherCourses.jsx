@@ -3,6 +3,7 @@ import { Ic } from '../components/Icons';
 import EnrollmentManagerModal from '../components/EnrollmentManagerModal';
 import QuestionDashboardModal from '../components/QuestionDashboardModal';
 import VideoSummaryModal from '../components/VideoSummaryModal';
+import VideoQuizModal from '../components/VideoQuizModal';
 import RestoreSourceModal from '../components/RestoreSourceModal';
 import ReprocessVideoModal from '../components/ReprocessVideoModal';
 import { apiFetch } from '../api';
@@ -376,6 +377,7 @@ export default function TeacherCourses() {
   const [faqCourse, setFaqCourse] = useState(null);
   const [dashboardCourse, setDashboardCourse] = useState(null);
   const [summaryTarget, setSummaryTarget] = useState(null);
+  const [quizTarget, setQuizTarget] = useState(null);
   const [attaching, setAttaching] = useState(null);
   const [managingEnrollments, setManagingEnrollments] = useState(null);
   const [detachingId, setDetachingId] = useState(null);
@@ -554,6 +556,7 @@ export default function TeacherCourses() {
       {faqCourse && <CourseFaqModal course={faqCourse} onClose={() => setFaqCourse(null)} />}
       {dashboardCourse && <QuestionDashboardModal course={dashboardCourse} onClose={() => setDashboardCourse(null)} />}
       {summaryTarget && <VideoSummaryModal course={summaryTarget.course} video={summaryTarget.video} onClose={() => setSummaryTarget(null)} />}
+      {quizTarget && <VideoQuizModal course={quizTarget.course} video={quizTarget.video} onClose={() => setQuizTarget(null)} />}
       {editingCourse && <CourseFormModal course={editingCourse} onClose={() => setEditingCourse(null)} onSaved={onEdited} />}
 
       {managingEnrollments && (
@@ -886,6 +889,14 @@ export default function TeacherCourses() {
                                     style={RETRY_BUTTON_STYLE}
                                   >
                                     重點
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuizTarget({ course, video })}
+                                    title="依這支影片的逐字稿產生選擇題"
+                                    style={RETRY_BUTTON_STYLE}
+                                  >
+                                    測驗
                                   </button>
                                   {canRetryProcessing && (
                                     <button
