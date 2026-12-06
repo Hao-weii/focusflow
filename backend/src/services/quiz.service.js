@@ -54,12 +54,27 @@ function clipTranscript(text) {
   return value.length > 36 ? `${value.slice(0, 36)}…` : value;
 }
 
+function similarDistractor(source, correct, used) {
+  const clipped = clipTranscript(source).slice(0, Math.max(4, correct.length));
+  let candidate = clipped && clipped !== correct ? clipped : `${correct.slice(0, Math.max(2, correct.length - 1))}後`;
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${clipped || correct}`.slice(0, Math.max(2, correct.length - 1)) + suffix;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
 function mockItemsFromTranscript(segments) {
-  const items = segments.slice(0, 3).map((segment) => {
+  const items = segments.slice(0, 3).map((segment, index) => {
     const excerpt = clipTranscript(segment.text);
+    const pool = segments.filter((_, other) => other !== index).map((other) => other.text);
+    const used = new Set([excerpt]);
+    const distractors = [0, 1, 2].map((offset) => similarDistractor(pool[offset] || pool[0] || excerpt, excerpt, used));
     return {
       question: `這段在說什麼：${excerpt}`,
-      options: [excerpt, '以上皆非', '無法從這支影片判斷', '另一段沒有提到的內容'],
+      options: [excerpt, ...distractors],
       correctIndex: 0,
       explanation: `依據這段逐字稿：${excerpt}`,
       startSec: Number(segment.startSec),
@@ -68,7 +83,7 @@ function mockItemsFromTranscript(segments) {
   });
   items.push({
     question: '這題的時間是捏造的。',
-    options: ['不該保存', '也不該保存'],
+    options: ['片段裡的另一種講法', '前後文的其他步驟', '相近但不是這句的說明'],
     correctIndex: 0,
     explanation: '時間對不上逐字稿，這題不該被存下來。',
     startSec: 99999,
@@ -89,7 +104,9 @@ function buildPrompt(segments, videoTitle) {
   return [
     `請只根據下面這支影片「${videoTitle || '課程影片'}」的逐字稿，出 2 到 4 題繁體中文選擇題。`,
     '每一題都要能在逐字稿裡找到依據。startSec 必須落在所引用 segment 的 startSec 與 endSec 之間。',
-    '每題 4 個選項，只有一個正確答案。不要使用逐字稿以外的知識，不要捏造時間。',
+    '每題 4 個選項，只有一個正確答案。錯誤選項必須是這支影片裡說得通的講法，長度和語氣要接近正確答案。',
+    '禁止使用「以上皆非」「無法從這支影片判斷」「影片沒有提到」這類填充選項。',
+    '不要使用逐字稿以外的知識，不要捏造時間。',
     '只輸出 JSON，格式為 {"items":[{"question":"題目","options":["選項","選項","選項","選項"],"correctIndex":0,"explanation":"為什麼這是答案","startSec":12,"segmentId":"片段id"}]}。',
     evidence,
   ].join('\n');

@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACCURACY_DEFINITION,
+  HEATMAP_DEFINITION,
   formatAccuracy,
   quizFeedbackCopy,
   quizSeekSeconds,
@@ -26,6 +28,8 @@ describe('選擇題狀態', () => {
     assert.equal(readQuizDeepLink('?courseId=course-1'), null);
     assert.equal(formatAccuracy(null), '尚未作答');
     assert.equal(formatAccuracy({ correct: 1, answered: 2 }), '1/2（50%）');
+    assert.match(ACCURACY_DEFINITION, /第一次就答對/);
+    assert.match(HEATMAP_DEFINITION, /答錯的測驗次數/);
     assert.equal(toChineseErrorMessage({ code: 'QUIZ_NOT_PUBLISHED', status: 409, message: 'Nope.' }), '這份測驗尚未發布。');
     assert.equal(toChineseErrorMessage({ code: 'QUIZ_INVALID', status: 422, message: 'Nope.' }), '題目、選項或時間點不正確，請調整後再儲存。');
   });

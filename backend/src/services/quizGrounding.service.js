@@ -5,6 +5,7 @@ const MAX_OPTIONS = 4;
 const MAX_QUESTION = 300;
 const MAX_EXPLANATION = 400;
 const MAX_OPTION = 120;
+const FILLER_OPTIONS = ['以上皆非', '無法從這支影片判斷', '影片沒有提到'];
 
 function hasHan(text) {
   return /[\u4e00-\u9fff]/.test(text);
@@ -12,6 +13,10 @@ function hasHan(text) {
 
 function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function isFillerOption(option) {
+  return FILLER_OPTIONS.some((filler) => normalizeText(option).includes(filler));
 }
 
 function groundQuizItem(raw, segments) {
@@ -31,6 +36,9 @@ function groundQuizItem(raw, segments) {
   }
   if (new Set(options).size !== options.length) {
     return { ok: false, reason: 'options' };
+  }
+  if (options.some(isFillerOption)) {
+    return { ok: false, reason: 'filler' };
   }
   if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
     return { ok: false, reason: 'correctIndex' };
@@ -73,14 +81,11 @@ function groundQuizItems(rawItems, segments) {
 
   if (!items.length) {
     const timestamp = dropped.some((item) => item.reason === 'timestamp');
-    return {
-      ok: false,
-      items: [],
-      dropped,
-      message: timestamp
-        ? '測驗題無法對上這支影片的逐字稿時間。'
-        : '沒有任何題目可以對上這支影片的逐字稿。',
-    };
+    const filler = dropped.some((item) => item.reason === 'filler');
+    let message = '沒有任何題目可以對上這支影片的逐字稿。';
+    if (timestamp) message = '測驗題無法對上這支影片的逐字稿時間。';
+    else if (filler) message = '測驗選項使用了不能採用的填充答案。';
+    return { ok: false, items: [], dropped, message };
   }
 
   return { ok: true, items, dropped, message: null };
@@ -89,12 +94,10 @@ function groundQuizItems(rawItems, segments) {
 function validateEditedItem(raw, segments) {
   const resolved = groundQuizItem({ ...raw, segmentId: null }, segments);
   if (!resolved.ok || resolved.repaired) {
-    return {
-      ok: false,
-      message: resolved.reason === 'timestamp' || resolved.repaired
-        ? '時間點對不上這支影片的逐字稿片段。'
-        : '題目、選項、正確答案與解釋都需要完整的中文內容。',
-    };
+    let message = '題目、選項、正確答案與解釋都需要完整的中文內容。';
+    if (resolved.reason === 'filler') message = '錯誤選項不能使用「以上皆非」這類填充答案。';
+    else if (resolved.reason === 'timestamp' || resolved.repaired) message = '時間點對不上這支影片的逐字稿片段。';
+    return { ok: false, message };
   }
   return { ok: true, item: resolved.item, message: null };
 }

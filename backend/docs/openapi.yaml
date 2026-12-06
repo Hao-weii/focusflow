@@ -2340,7 +2340,8 @@ paths:
       summary: 產生影片選擇題
       description: |
         僅授課教師或管理員。只使用這支影片的逐字稿，並在伺服器核對每個時間點。
-        對不上片段的時間會改成片段起點或捨棄，未驗證的時間不會儲存。產生結果先存成草稿。
+        對不上片段的時間會改成片段起點或捨棄，未驗證的時間不會儲存。
+        「以上皆非」「無法從這支影片判斷」「影片沒有提到」這類填充選項會被丟掉。產生結果先存成草稿。
         沒有逐字稿時 status 為 no_transcript；沒有任何可核對的題目時 status 為 failed。
       operationId: generateVideoQuiz
       parameters:
@@ -2540,7 +2541,7 @@ paths:
       summary: 課程提問學生清單
       description: |
         僅授課教師或管理員。列出學生、提問次數與測驗正確率。
-        正確率是該生在這門課的答對次數除以作答次數，每次送出都計一次。
+        正確率是該生在這門課第一次就答對的題數，除以至少作答過一次的題數。再答不計。
         可用 sort=count|name|accuracy 與 order=asc|desc 排序。尚未作答的學生沒有正確率，排序時排在最後。
       operationId: listQuestionDashboardStudents
       parameters:
@@ -2574,7 +2575,8 @@ paths:
       summary: 某位學生在這門課的提問與答錯的測驗
       description: |
         僅授課教師或管理員。questions 是提問紀錄。
-        wrongQuizItems 是這位學生最近一次作答仍答錯的選擇題，quizAccuracy 用同一套答對次數除以作答次數。
+        wrongQuizItems 是這位學生最近一次作答仍答錯的選擇題。
+        quizAccuracy 是第一次就答對的題數，除以至少作答過一次的題數。再答不計。
       operationId: listQuestionDashboardStudentQuestions
       parameters:
         - $ref: '#/components/parameters/CourseId'
@@ -2605,8 +2607,9 @@ paths:
       tags: [Videos]
       summary: 影片提問時間熱度
       description: |
-        僅授課教師或管理員。只統計已回答、且時間點屬於這支影片的提問。
-        查無依據（no_match）沒有可對上的時間，不計入。
+        僅授課教師或管理員。統計已回答、且時間點屬於這支影片的提問，
+        再加上這支影片答錯的測驗次數，時間用該題已核對的 startSec。
+        答對的測驗與查無依據（no_match）不計入。每個時間桶有 count、questionCount、wrongCount。
       operationId: getQuestionHeatmap
       parameters:
         - $ref: '#/components/parameters/CourseId'

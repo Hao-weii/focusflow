@@ -15,7 +15,9 @@ const {
 } = require('./helpers/backendTestHarness');
 const { groundQuizItems } = require('../src/services/quizGrounding.service');
 const { generateVideoQuiz } = require('../src/services/quiz.service');
+const { aggregateQuestionHeatmap } = require('../src/services/questionHeatmap.service');
 const { buildQuizOfferMessage, quizOfferTextLines } = require('../src/services/line.service');
+const { QUESTION_STATUSES } = require('../src/constants/enums');
 
 const segments = [
   { segmentId: 'seg-a', startSec: 10, endSec: 20, text: '遞迴是函式呼叫自己。' },
@@ -65,6 +67,96 @@ describe('quiz timestamp grounding', () => {
 
     assert.equal(result.ok, false);
     assert.deepEqual(result.items, []);
+  });
+
+  it('drops an item that uses a filler option and keeps a content option', () => {
+    const result = groundQuizItems([
+      item({ options: ['函式呼叫自己', '以上皆非', '一個普通迴圈'] }),
+      item({
+        question: '基底條件是什麼？',
+        options: ['讓遞迴停下來', '每次都把問題變大'],
+        explanation: '逐字稿說基底條件讓遞迴停下來。',
+        startSec: 32,
+        segmentId: 'seg-b',
+      }),
+      item({
+        question: '這題不能用空泛選項。',
+        options: ['函式呼叫自己', '無法從這支影片判斷'],
+        explanation: '填充選項不該被存下來。',
+      }),
+      item({
+        question: '這題也不該用沒提到。',
+        options: ['函式呼叫自己', '影片沒有提到這件事'],
+        explanation: '填充選項不該被存下來。',
+      }),
+    ], segments);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.items.map((entry) => entry.question), ['基底條件是什麼？']);
+    assert.equal(result.dropped.filter((entry) => entry.reason === 'filler').length, 3);
+  });
+});
+
+describe('question heatmap with wrong quiz attempts', () => {
+  it('adds wrong attempts to the timestamp bucket and ignores correct attempts and no-evidence questions', () => {
+    const heatmap = aggregateQuestionHeatmap([
+      { status: QUESTION_STATUSES.ANSWERED, matches: [{ videoId: 'video-1', startSec: 15 }] },
+      { status: QUESTION_STATUSES.NO_MATCH, matches: [{ videoId: 'video-1', startSec: 15 }] },
+      { status: QUESTION_STATUSES.ANSWERED, matches: [{ videoId: 'other-video', startSec: 15 }] },
+    ], {
+      videoIds: ['video-1'],
+      durationSec: 60,
+      wrongAttempts: [
+        { videoId: 'video-1', startSec: 15, correct: false },
+        { videoId: 'video-1', startSec: 16, correct: false },
+        { videoId: 'video-1', startSec: 35, correct: true },
+        { videoId: 'other-video', startSec: 15, correct: false },
+      ],
+    });
+
+    const ten = heatmap.bins.find((bin) => bin.startSec === 10);
+    const thirty = heatmap.bins.find((bin) => bin.startSec === 30);
+    assert.equal(ten.questionCount, 1);
+    assert.equal(ten.wrongCount, 2);
+    assert.equal(ten.count, 3);
+    assert.equal(thirty.count, 0);
+    assert.equal(heatmap.questionTotal, 1);
+    assert.equal(heatmap.wrongTotal, 2);
+    assert.equal(heatmap.total, 3);
+  });
+});
+
+describe('filler options are regenerated', () => {
+  it('drops a filler-only generation and keeps the next grounded set', async () => {
+    resetStore();
+    let calls = 0;
+    const quiz = await generateVideoQuiz({
+      user: { id: ids.teacher, role: 'teacher' },
+      courseId: ids.publishedCourse,
+      videoId: ids.publishedVideo,
+      generate: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return JSON.stringify({
+            items: [item({ options: ['驗證身分', '以上皆非'] })],
+          });
+        }
+        return JSON.stringify({
+          items: [item({
+            question: 'JWT 用來做什麼？',
+            options: ['驗證身分', '檢查上傳狀態'],
+            explanation: '逐字稿在講身分驗證。',
+            startSec: 12,
+            segmentId: ids.segmentOne,
+          })],
+        });
+      },
+    });
+
+    assert.equal(calls, 2);
+    assert.equal(quiz.status, 'draft');
+    assert.deepEqual(quiz.items.map((entry) => entry.question), ['JWT 用來做什麼？']);
+    assert.equal(quiz.items[0].options.includes('以上皆非'), false);
   });
 });
 
@@ -248,26 +340,29 @@ describe('wave 1b quizzes and accuracy', () => {
     assert.equal(studentQuiz.body.data.quiz.items[0].explanation, undefined);
     assert.equal(studentQuiz.body.data.quiz.items.some((entry) => entry.id === second.id), false);
 
-    const correct = await jsonRequest(serverContext.baseUrl, quizPath(`/items/${first.id}/attempts`), {
-      method: 'POST',
-      token: studentToken,
-      body: { chosenIndex: 0 },
-    });
     const wrong = await jsonRequest(serverContext.baseUrl, quizPath(`/items/${first.id}/attempts`), {
       method: 'POST',
       token: studentToken,
       body: { chosenIndex: 1 },
     });
-    assert.equal(correct.status, 200);
-    assert.equal(correct.body.data.attempt.correct, true);
-    assert.match(correct.body.data.attempt.explanation, /身分驗證/);
-    assert.equal(correct.body.data.attempt.startSec, 20);
     assert.equal(wrong.status, 200);
     assert.equal(wrong.body.data.attempt.correct, false);
     assert.equal(wrong.body.data.attempt.correctIndex, 0);
-    assert.equal(store.quizAttempts.length, 2);
+    assert.match(wrong.body.data.attempt.explanation, /身分驗證/);
+    assert.equal(wrong.body.data.attempt.startSec, 20);
+    assert.equal(store.quizAttempts.length, 1);
     assert.equal(String(store.quizAttempts[0].userId), ids.student);
-    assert.equal(store.quizAttempts[1].chosenIndex, 1);
+
+    const heatmap = await jsonRequest(
+      serverContext.baseUrl,
+      `/api/v1/courses/${ids.publishedCourse}/videos/${ids.publishedVideo}/question-heatmap`,
+      { token: teacherToken },
+    );
+    const wrongBin = heatmap.body.data.heatmap.bins.find((bin) => bin.startSec === 20);
+    assert.equal(heatmap.status, 200);
+    assert.equal(wrongBin.wrongCount, 1);
+    assert.equal(wrongBin.questionCount, 0);
+    assert.equal(heatmap.body.data.heatmap.wrongTotal, 1);
 
     const highId = newObjectId();
     store.users.push({
@@ -298,6 +393,36 @@ describe('wave 1b quizzes and accuracy', () => {
       startSec: 20,
       answeredAt: '2026-12-06T00:00:00.000Z',
     });
+    const secondItemId = newObjectId();
+    const noneId = newObjectId();
+    store.users.push({
+      _id: noneId,
+      name: '丙學生',
+      email: 'no-attempts@focusflow.local',
+      role: 'student',
+      isActive: true,
+    });
+    store.enrollments.push({
+      _id: newObjectId(),
+      studentId: noneId,
+      courseId: ids.publishedCourse,
+      status: 'active',
+    });
+    store.quizAttempts.push({
+      _id: newObjectId(),
+      courseId: ids.publishedCourse,
+      userId: ids.student,
+      videoId: ids.publishedVideo,
+      quizItemId: secondItemId,
+      correct: true,
+      chosenIndex: 0,
+      correctIndex: 0,
+      question: '第二題第一次就對。',
+      options: ['對的講法', '錯的講法'],
+      explanation: '第一次就答對。',
+      startSec: 40,
+      answeredAt: '2026-12-06T01:00:00.000Z',
+    });
 
     const descending = await jsonRequest(
       serverContext.baseUrl,
@@ -323,6 +448,9 @@ describe('wave 1b quizzes and accuracy', () => {
     assert.deepEqual(rankedAsc.map((student) => student.name), ['Demo Student', '甲學生']);
     const demo = descending.body.data.students.find((student) => student.userId === ids.student);
     assert.deepEqual(demo.accuracy, { correct: 1, answered: 2, rate: 0.5 });
+    assert.equal(descending.body.data.students.at(-1).name, '丙學生');
+    assert.equal(descending.body.data.students.at(-1).accuracy, null);
+    assert.equal(ascending.body.data.students.at(-1).name, '丙學生');
 
     const detail = await jsonRequest(
       serverContext.baseUrl,
@@ -333,7 +461,7 @@ describe('wave 1b quizzes and accuracy', () => {
     assert.equal(detail.body.data.wrongQuizItems.length, 1);
     assert.equal(detail.body.data.wrongQuizItems[0].question, '這段在說明什麼？');
     assert.equal(detail.body.data.wrongQuizItems[0].chosenOption, '與本片無關的主題');
-    assert.equal(detail.body.data.quizAccuracy.answered, 2);
+    assert.deepEqual(detail.body.data.quizAccuracy, { correct: 1, answered: 2, rate: 0.5 });
 
     const recovered = await jsonRequest(serverContext.baseUrl, quizPath(`/items/${first.id}/attempts`), {
       method: 'POST',
@@ -341,13 +469,20 @@ describe('wave 1b quizzes and accuracy', () => {
       body: { chosenIndex: 0 },
     });
     assert.equal(recovered.body.data.attempt.correct, true);
+    const afterHeatmap = await jsonRequest(
+      serverContext.baseUrl,
+      `/api/v1/courses/${ids.publishedCourse}/videos/${ids.publishedVideo}/question-heatmap`,
+      { token: teacherToken },
+    );
+    assert.equal(afterHeatmap.body.data.heatmap.bins.find((bin) => bin.startSec === 20).wrongCount, 1);
+    assert.equal(afterHeatmap.body.data.heatmap.wrongTotal, 1);
     const after = await jsonRequest(
       serverContext.baseUrl,
       `/api/v1/courses/${ids.publishedCourse}/question-dashboard/students/${ids.student}/questions`,
       { token: teacherToken },
     );
     assert.deepEqual(after.body.data.wrongQuizItems, []);
-    assert.deepEqual(after.body.data.quizAccuracy, { correct: 2, answered: 3, rate: 2 / 3 });
+    assert.deepEqual(after.body.data.quizAccuracy, { correct: 1, answered: 2, rate: 0.5 });
 
     const hidden = await jsonRequest(
       serverContext.baseUrl,

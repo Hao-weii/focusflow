@@ -8,6 +8,9 @@ export function quizStateCopy(status) {
   return '無法讀取測驗。';
 }
 
+export const ACCURACY_DEFINITION = '正確率是第一次就答對的題數，除以至少作答過一次的題數。再答不計。還沒作答的學生不計百分比。';
+export const HEATMAP_DEFINITION = '熱度是已回答的提問，加上答錯的測驗次數。';
+
 export function formatAccuracy(accuracy) {
   const answered = Number(accuracy?.answered) || 0;
   if (answered <= 0) return '尚未作答';

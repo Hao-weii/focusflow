@@ -54,10 +54,26 @@ function presentQuestion(question, student) {
   };
 }
 
+function attemptTime(attempt) {
+  return new Date(attempt?.answeredAt || attempt?.createdAt || 0).getTime();
+}
+
+function firstAttemptsByItem(attempts) {
+  const first = new Map();
+  for (const attempt of attempts || []) {
+    const key = idOf(attempt.quizItemId);
+    if (!key) continue;
+    const previous = first.get(key);
+    if (!previous || attemptTime(attempt) < attemptTime(previous)) first.set(key, attempt);
+  }
+  return [...first.values()];
+}
+
 function accuracyOf(attempts) {
-  const answered = (attempts || []).length;
+  const first = firstAttemptsByItem(attempts);
+  const answered = first.length;
   if (!answered) return null;
-  const correct = attempts.filter((attempt) => attempt.correct === true).length;
+  const correct = first.filter((attempt) => attempt.correct === true).length;
   return { correct, answered, rate: correct / answered };
 }
 
@@ -211,12 +227,14 @@ async function getQuestionHeatmap({ user, courseId, videoId }) {
     throw new AppError('Video not found.', 404, 'VIDEO_NOT_FOUND');
   }
   const videoIds = collectVideoIds(video);
-  const questions = toPlain(await Question.find({ courseId: course._id })
-    .select('status matches')
-    .lean()) || [];
-  const heatmap = aggregateQuestionHeatmap(questions, {
+  const [questions, attempts] = await Promise.all([
+    Question.find({ courseId: course._id }).select('status matches').lean(),
+    QuizAttempt.find({ courseId: course._id }).select('videoId startSec correct').lean(),
+  ]);
+  const heatmap = aggregateQuestionHeatmap(toPlain(questions) || [], {
     videoIds,
     durationSec: video.durationSec ?? video.duration_sec ?? null,
+    wrongAttempts: toPlain(attempts) || [],
   });
   return {
     videoId: idOf(video._id),

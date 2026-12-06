@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import { formatHeatmapRange, heatmapBarPercent } from '../pages/questionDashboardUtils';
 import { formatSummaryClock } from '../pages/summaryUtils';
-import { formatAccuracy } from '../pages/quizUtils';
+import { ACCURACY_DEFINITION, HEATMAP_DEFINITION, formatAccuracy } from '../pages/quizUtils';
 
 const overlay = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex',
@@ -92,7 +92,7 @@ export default function QuestionDashboardModal({ course, onClose }) {
               <button type="button" onClick={() => { setSort('name'); setOrder(order === 'asc' && sort === 'name' ? 'desc' : 'asc'); }}>依姓名排序</button>
               <button type="button" onClick={() => { setSort('accuracy'); setOrder(order === 'desc' && sort === 'accuracy' ? 'asc' : 'desc'); }}>依正確率排序</button>
             </div>
-            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: 8 }}>正確率是答對次數除以作答次數。還沒作答的學生不計百分比。</div>
+            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: 8 }}>{ACCURACY_DEFINITION}</div>
             <table className="question-dashboard-table">
               <thead><tr><th>學生</th><th>提問數</th><th>正確率</th></tr></thead>
               <tbody>
@@ -138,10 +138,12 @@ export default function QuestionDashboardModal({ course, onClose }) {
             <select id="heatmap-video" className="question-dashboard-select" value={videoId} onChange={(event) => setVideoId(event.target.value)}>
               {videos.map((video) => <option key={video.id || video._id} value={video.id || video._id}>{video.title || '未命名影片'}</option>)}
             </select>
-            <div className="question-heatmap" aria-label="提問時間熱度">
-              {!heatmap?.total && <div>這支影片還沒有帶時間點的已回答提問。</div>}
+            <div className="question-heatmap" aria-label="提問與答錯時間熱度">
+              <div>{HEATMAP_DEFINITION}</div>
+              {heatmap?.total > 0 && <div>提問 {heatmap.questionTotal || 0}，答錯 {heatmap.wrongTotal || 0}</div>}
+              {!heatmap?.total && <div>這支影片還沒有帶時間點的已回答提問或答錯紀錄。</div>}
               {heatmap?.total > 0 && heatmap.bins.map((bin) => (
-                <div key={bin.startSec} className="question-heatmap-row">
+                <div key={bin.startSec} className="question-heatmap-row" title={`提問 ${bin.questionCount || 0}，答錯 ${bin.wrongCount || 0}`}>
                   <span>{formatHeatmapRange(bin.startSec, bin.endSec)}</span>
                   <div><i style={{ width: `${heatmapBarPercent(bin.count, peak)}%` }} /></div>
                   <b>{bin.count}</b>
