@@ -80,14 +80,22 @@ function writeStamp(stamp) {
   fs.renameSync(temporary, stampPath);
 }
 
-function installFromLockfile() {
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+// Windows 的 spawnSync('npm.cmd') 在 Node 22 會丟 EINVAL。
+// npm 自己啟動時會帶 npm_execpath，改用目前的 node 執行那個 js；
+// 沒有這個變數時，Windows 改以 shell 執行 npm。
+function installFromLockfile({
+  platform = process.platform,
+  env = process.env,
+  spawnSync: run = spawnSync,
+} = {}) {
   console.log('short_render 依賴尚未對齊鎖定檔，正在執行 npm ci');
-  const result = spawnSync(npm, ['ci', '--omit=dev', '--ignore-scripts'], {
-    cwd: shortRenderRoot,
-    stdio: 'inherit',
-    env: process.env,
-  });
+  const options = { cwd: shortRenderRoot, stdio: 'inherit', env };
+  const npmArgs = ['ci', '--omit=dev', '--ignore-scripts'];
+  const result = env.npm_execpath
+    ? run(process.execPath, [env.npm_execpath, ...npmArgs], options)
+    : platform === 'win32'
+      ? run('npm', npmArgs, { ...options, shell: true })
+      : run('npm', npmArgs, options);
   if (result.error) {
     console.error(result.error.message);
     process.exit(1);
@@ -128,4 +136,6 @@ function main() {
   writeStamp(stamp);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { installFromLockfile };
