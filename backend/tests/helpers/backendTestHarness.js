@@ -56,6 +56,9 @@ const UsageLog = require('../../src/models/usageLog.model');
 const Question = require('../../src/models/question.model');
 const VideoSummary = require('../../src/models/videoSummary.model');
 const AnswerRating = require('../../src/models/answerRating.model');
+const Quiz = require('../../src/models/quiz.model');
+const QuizItem = require('../../src/models/quizItem.model');
+const QuizAttempt = require('../../src/models/quizAttempt.model');
 const LineBindToken = require('../../src/models/lineBindToken.model');
 const LineLoginState = require('../../src/models/lineLoginState.model');
 const Faq = require('../../src/models/faq.model');
@@ -101,6 +104,9 @@ const store = {
   questions: [],
   videoSummaries: [],
   answerRatings: [],
+  quizzes: [],
+  quizItems: [],
+  quizAttempts: [],
   lineBindTokens: [],
   lineLoginStates: [],
   faqs: [],
@@ -1138,6 +1144,52 @@ function installModelStubs() {
     options,
   );
 
+  Quiz.findOne = (query = {}) => createQuery(store.quizzes.find((item) => matchesQuery(item, query)) || null);
+  Quiz.find = (query = {}) => createQuery(store.quizzes.filter((item) => matchesQuery(item, query)));
+  Quiz.findOneAndUpdate = async (query, update, options = {}) => findOneAndUpdateInStore(
+    store.quizzes,
+    query,
+    update,
+    options,
+  );
+  QuizItem.find = (query = {}) => createQuery(store.quizItems.filter((item) => matchesQuery(item, query)));
+  QuizItem.findOne = (query = {}) => createQuery(store.quizItems.find((item) => matchesQuery(item, query)) || null);
+  QuizItem.insertMany = async (docs = []) => {
+    const saved = docs.map((doc) => ({
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ...doc,
+      _id: doc._id || newObjectId(),
+    }));
+    store.quizItems.push(...saved);
+    return saved;
+  };
+  QuizItem.deleteMany = async (query = {}) => deleteManyInStore(store.quizItems, query);
+  QuizItem.deleteOne = async (query = {}) => {
+    const index = store.quizItems.findIndex((item) => matchesQuery(item, query));
+    if (index < 0) return { deletedCount: 0 };
+    store.quizItems.splice(index, 1);
+    return { deletedCount: 1 };
+  };
+  QuizItem.findOneAndUpdate = async (query, update, options = {}) => findOneAndUpdateInStore(
+    store.quizItems,
+    query,
+    update,
+    options,
+  );
+  QuizAttempt.create = async (payload) => {
+    const document = {
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      answeredAt: new Date().toISOString(),
+      ...payload,
+      _id: payload._id || newObjectId(),
+    };
+    store.quizAttempts.push(document);
+    return document;
+  };
+  QuizAttempt.find = (query = {}) => createQuery(store.quizAttempts.filter((item) => matchesQuery(item, query)));
+
   Conversation.create = async (payload) => {
     const now = new Date().toISOString();
     const document = { _id: newObjectId(), createdAt: now, updatedAt: now, ...payload };
@@ -1467,6 +1519,9 @@ function resetStore() {
   store.questions.length = 0;
   store.videoSummaries.length = 0;
   store.answerRatings.length = 0;
+  store.quizzes.length = 0;
+  store.quizItems.length = 0;
+  store.quizAttempts.length = 0;
   store.lineBindTokens.length = 0;
   store.lineLoginStates.length = 0;
   store.faqs.length = 0;

@@ -1614,6 +1614,15 @@ button.dd-item { width: 100%; border: none; background: none; text-align: left; 
 .video-keypoints ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; }
 .video-keypoints button { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: rgba(255,255,255,.04); color: inherit; border-radius: 8px; padding: 7px 8px; cursor: pointer; }
 .video-keypoints button span { flex: 0 0 auto; color: #fb9476; font-variant-numeric: tabular-nums; }
+.video-quiz { margin: 8px 0 0; color: rgba(255,255,255,.82); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.video-quiz-title { font-size: 12px; font-weight: 700; letter-spacing: .04em; color: rgba(255,255,255,.55); }
+.video-quiz-item { border: 0; margin: 0; padding: 8px; border-radius: 8px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; }
+.video-quiz-item legend { padding: 0; font-weight: 650; }
+.video-quiz-item label { display: flex; gap: 8px; align-items: flex-start; }
+.video-quiz-item button { align-self: flex-start; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: inherit; padding: 6px 10px; cursor: pointer; }
+.video-quiz .is-correct strong { color: #86efac; }
+.video-quiz .is-wrong strong { color: #fdba74; }
+.video-quiz .is-correct p, .video-quiz .is-wrong p { margin: 4px 0; }
 .question-dashboard-actions { display: flex; gap: 8px; margin-bottom: 8px; }
 .question-dashboard-actions button, .question-dashboard-select { background: rgba(255,255,255,.06); color: #fff; border: 1px solid rgba(255,255,255,.22); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
 .question-dashboard-table { width: 100%; border-collapse: collapse; font-size: 13px; }

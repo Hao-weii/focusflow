@@ -9,6 +9,8 @@ import brandMark from '../assets/mark-white.svg';
 import { apiFetch, apiStream, getUser } from '../api';
 import AnswerRatingButtons from '../components/AnswerRatingButtons';
 import VideoKeyPoints from '../components/VideoKeyPoints';
+import VideoQuizPanel from '../components/VideoQuizPanel';
+import { readQuizDeepLink } from './quizUtils';
 import { recoverLocalPlayback, resolveVideoPlayback } from './studentPlayback';
 import {
   findExtendedResourcesQuestion,
@@ -1171,6 +1173,9 @@ export default function StudentCourses() {
   const [positionReady, setPositionReady] = useState(false);
   const [selectionToken, setSelectionToken] = useState(0);
   const watchedMarkedRef = useRef(new Set());
+  const openCourseRef = useRef(null);
+  const openVideoRef = useRef(null);
+  const pendingQuizVideoId = useRef(readQuizDeepLink(window.location.search)?.videoId || '');
 
   function resizeStudy(event) {
     const grid = studyGridRef.current;
@@ -1220,9 +1225,27 @@ export default function StudentCourses() {
     setMobileTab('qa');
   }
 
+  openVideoRef.current = openVideo;
+
+  useEffect(() => {
+    const videoId = pendingQuizVideoId.current;
+    if (!videoId || !videos.length) return undefined;
+    const index = videos.findIndex((video) => String(video._id || video.id) === String(videoId));
+    if (index < 0) return undefined;
+    pendingQuizVideoId.current = '';
+    openVideoRef.current?.(index);
+    return undefined;
+  }, [videos]);
+
   useEffect(() => {
     apiFetch('/courses')
-      .then(r => { setCourses(r.data?.courses || []); })
+      .then((r) => {
+        const list = r.data?.courses || [];
+        setCourses(list);
+        const link = readQuizDeepLink(window.location.search);
+        const course = link && list.find((item) => String(item._id) === String(link.courseId));
+        if (course) openCourseRef.current?.(course);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
     // 課程列表顯示觀看進度；取不到時只是不顯示進度，不影響進入課程。
@@ -1257,6 +1280,8 @@ export default function StudentCourses() {
       }
     }
   }
+
+  openCourseRef.current = openCourse;
 
   async function handleLocalPlaybackError(video, index, position) {
     const id = video?._id || video?.id;
@@ -1415,11 +1440,18 @@ export default function StudentCourses() {
               )}
             </div>
             {playing && (
-              <VideoKeyPoints
-                courseId={selectedCourse._id}
-                videoId={playing._id || playing.id}
-                onSeek={(startSec) => jumpToVideo(playingVid, startSec, `summary:${startSec}`)}
-              />
+              <>
+                <VideoKeyPoints
+                  courseId={selectedCourse._id}
+                  videoId={playing._id || playing.id}
+                  onSeek={(startSec) => jumpToVideo(playingVid, startSec, `summary:${startSec}`)}
+                />
+                <VideoQuizPanel
+                  courseId={selectedCourse._id}
+                  videoId={playing._id || playing.id}
+                  onSeek={(startSec) => jumpToVideo(playingVid, startSec, `quiz:${startSec}`)}
+                />
+              </>
             )}
             {compact && (
               <div className="study-tabs" role="tablist" aria-label="問答與影片清單">

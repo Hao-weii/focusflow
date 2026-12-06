@@ -44,37 +44,37 @@ function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
+function groundTimestamp(raw, segments) {
+  const cited = findSegment(segments, raw?.segmentId);
+  const time = finiteNumber(raw?.startSec);
+  if (cited && timeInSegment(time, cited)) {
+    return { ok: true, repaired: false, startSec: time, segmentId: segmentKey(cited) };
+  }
+
+  const citedBounds = cited ? segmentBounds(cited) : null;
+  if (citedBounds) {
+    return { ok: true, repaired: true, startSec: citedBounds.start, segmentId: segmentKey(cited) };
+  }
+
+  const container = (segments || []).find((segment) => timeInSegment(time, segment));
+  if (!container) {
+    return { ok: false, reason: 'timestamp', startSec: raw?.startSec ?? null, segmentId: raw?.segmentId ?? null };
+  }
+  return { ok: true, repaired: false, startSec: time, segmentId: segmentKey(container) };
+}
+
 function resolveGeneratedPoint(point, segments) {
   const text = normalizeText(point?.text);
   if (!text || text.length > MAX_TEXT_LENGTH || !hasHan(text)) {
     return { ok: false, reason: 'text' };
   }
 
-  const cited = findSegment(segments, point?.segmentId);
-  const time = finiteNumber(point?.startSec);
-  if (cited && timeInSegment(time, cited)) {
-    return {
-      ok: true,
-      repaired: false,
-      point: { text, startSec: time, segmentId: segmentKey(cited) },
-    };
-  }
-
-  const citedBounds = cited ? segmentBounds(cited) : null;
-  if (citedBounds) {
-    return {
-      ok: true,
-      repaired: true,
-      point: { text, startSec: citedBounds.start, segmentId: segmentKey(cited) },
-    };
-  }
-
-  const container = (segments || []).find((segment) => timeInSegment(time, segment));
-  if (!container) return { ok: false, reason: 'timestamp' };
+  const grounded = groundTimestamp(point, segments);
+  if (!grounded.ok) return { ok: false, reason: 'timestamp' };
   return {
     ok: true,
-    repaired: false,
-    point: { text, startSec: time, segmentId: segmentKey(container) },
+    repaired: grounded.repaired,
+    point: { text, startSec: grounded.startSec, segmentId: grounded.segmentId },
   };
 }
 
@@ -141,6 +141,7 @@ function validateEditedPoints(rawPoints, { segments = [], durationSec = null } =
 module.exports = {
   MIN_POINTS,
   MAX_POINTS,
+  groundTimestamp,
   groundSummaryPoints,
   validateEditedPoints,
   segmentBounds,

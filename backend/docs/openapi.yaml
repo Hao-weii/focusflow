@@ -2311,11 +2311,237 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/courses/{courseId}/videos/{videoId}/quiz:
+    get:
+      tags: [Videos]
+      summary: 讀取影片選擇題
+      description: |
+        授課教師看得到草稿、正確答案與解釋。學生只有在發布後才看得到題目與選項，
+        回應不含正確答案。沒有逐字稿、產生失敗、尚未發布會各自回傳狀態，草稿題目不會出現在學生的回應。
+      operationId: getVideoQuiz
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 測驗狀態與題目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseAccessDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+    post:
+      tags: [Videos]
+      summary: 產生影片選擇題
+      description: |
+        僅授課教師或管理員。只使用這支影片的逐字稿，並在伺服器核對每個時間點。
+        對不上片段的時間會改成片段起點或捨棄，未驗證的時間不會儲存。產生結果先存成草稿。
+        沒有逐字稿時 status 為 no_transcript；沒有任何可核對的題目時 status 為 failed。
+      operationId: generateVideoQuiz
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 已產生草稿，或已記錄沒有逐字稿／產生失敗
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+  /api/v1/courses/{courseId}/videos/{videoId}/quiz/publish:
+    post:
+      tags: [Videos]
+      summary: 發布影片選擇題
+      description: 僅授課教師或管理員。至少要有一題已核對時間的題目。發布後學生才看得到。
+      operationId: publishVideoQuiz
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 已發布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+        '422':
+          description: 沒有可發布的題目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/courses/{courseId}/videos/{videoId}/quiz/items/{itemId}:
+    patch:
+      tags: [Videos]
+      summary: 編輯一題選擇題
+      description: 僅授課教師或管理員。時間點必須落在這支影片的逐字稿片段內，未驗證的時間不會儲存。
+      operationId: updateQuizItem
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question, options, correctIndex, explanation, startSec]
+              properties:
+                question:
+                  type: string
+                options:
+                  type: array
+                  minItems: 2
+                  maxItems: 4
+                  items:
+                    type: string
+                correctIndex:
+                  type: integer
+                  minimum: 0
+                explanation:
+                  type: string
+                startSec:
+                  type: number
+                  minimum: 0
+      responses:
+        '200':
+          description: 已儲存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          description: 影片或題目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 題目或時間點無法驗證
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Videos]
+      summary: 刪除一題選擇題
+      description: 僅授課教師或管理員。刪到沒有題目時，已發布的測驗會回到草稿。
+      operationId: deleteQuizItem
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已刪除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          description: 影片或題目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/courses/{courseId}/videos/{videoId}/quiz/items/{itemId}/attempts:
+    post:
+      tags: [Videos]
+      summary: 送出一題選擇題的作答
+      description: |
+        修課學生作答已發布的題目。每次送出都另存一筆，並立即回傳對錯、正確選項與解釋。
+        草稿不能作答。
+      operationId: submitQuizAttempt
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chosenIndex]
+              properties:
+                chosenIndex:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: 已記錄作答並回傳回饋
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseAccessDeniedError'
+        '404':
+          description: 影片或題目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 測驗尚未發布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 選項編號不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/courses/{courseId}/question-dashboard/students:
     get:
       tags: [Courses]
       summary: 課程提問學生清單
-      description: 僅授課教師或管理員。列出學生與提問次數，可用 sort=count|name 與 order=asc|desc 排序。
+      description: |
+        僅授課教師或管理員。列出學生、提問次數與測驗正確率。
+        正確率是該生在這門課的答對次數除以作答次數，每次送出都計一次。
+        可用 sort=count|name|accuracy 與 order=asc|desc 排序。尚未作答的學生沒有正確率，排序時排在最後。
       operationId: listQuestionDashboardStudents
       parameters:
         - $ref: '#/components/parameters/CourseId'
@@ -2323,7 +2549,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [count, name]
+            enum: [count, name, accuracy]
         - name: order
           in: query
           schema:
@@ -2345,8 +2571,10 @@ paths:
   /api/v1/courses/{courseId}/question-dashboard/students/{studentId}/questions:
     get:
       tags: [Courses]
-      summary: 某位學生在這門課的提問
-      description: 僅授課教師或管理員。
+      summary: 某位學生在這門課的提問與答錯的測驗
+      description: |
+        僅授課教師或管理員。questions 是提問紀錄。
+        wrongQuizItems 是這位學生最近一次作答仍答錯的選擇題，quizAccuracy 用同一套答對次數除以作答次數。
       operationId: listQuestionDashboardStudentQuestions
       parameters:
         - $ref: '#/components/parameters/CourseId'
