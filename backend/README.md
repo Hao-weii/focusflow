@@ -58,7 +58,7 @@ recut 模型與額度暫透過設定轉接函式讀 `RECUT_GEMINI_MODEL`、`RECU
 
 例：本機沒有金鑰 → 設定 `mock`／`template`／`memory` → `/health` 的 `runtime.qa` 顯示可用，但回答只是模擬結果。
 
-測試、規格檢查與其他資料工具指令見 [package.json](package.json)；驗證方式依[測試規則](../.claude/rules/testing.md)選用。設定問題查[技術索引](docs/current-state.md)，操作文件查[文件入口](docs/README.md)。
+測試、規格檢查與其他資料工具指令見 [package.json](package.json)；驗證方式依[測試規則](../.claude/rules/testing.md)選用。`npm test` 會自動把 `short_render` 的依賴對齊鎖定檔（已安裝且一致時略過），不需另外手動安裝。設定問題查[技術索引](docs/current-state.md)，操作文件查[文件入口](docs/README.md)。
 
 recut 的最小 API 沿用 `SHORT_SCRIPT_AUTOMATION_ENABLED`，預設關閉。RC2～RC4 註冊步驟前，啟動生成回 `503 RECUT_STEPS_NOT_CONFIGURED`；開關不會啟用假的產片。集合、句子樣本、註冊方式及本機隔離 Mongo 測試見 [recut 後端接手](docs/recut-foundation.md)。
 
