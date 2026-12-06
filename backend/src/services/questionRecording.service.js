@@ -1,4 +1,6 @@
 const Question = require('../models/question.model');
+
+const recordedQuestionIds = new WeakMap();
 const {
   QUESTION_SOURCES,
   QUESTION_SOURCE_VALUES,
@@ -62,14 +64,25 @@ async function recordQuestion({
       payload.sourceUsageLogId = sourceUsageLogId;
     }
 
-    await Question.create(payload);
+    const created = await Question.create(payload);
+    if (runtime && typeof runtime === 'object' && created?._id) {
+      recordedQuestionIds.set(runtime, String(created._id));
+    }
+    return created || null;
   } catch (error) {
     if (process.env.NODE_ENV !== 'test') {
       console.error('Failed to record question.', error);
     }
+    return null;
   }
+}
+
+function readRecordedQuestionId(runtime) {
+  if (!runtime || typeof runtime !== 'object') return null;
+  return recordedQuestionIds.get(runtime) || null;
 }
 
 module.exports = {
   recordQuestion,
+  readRecordedQuestionId,
 };

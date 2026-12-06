@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Ic } from '../components/Icons';
 import EnrollmentManagerModal from '../components/EnrollmentManagerModal';
+import QuestionDashboardModal from '../components/QuestionDashboardModal';
+import VideoSummaryModal from '../components/VideoSummaryModal';
 import RestoreSourceModal from '../components/RestoreSourceModal';
 import ReprocessVideoModal from '../components/ReprocessVideoModal';
 import { apiFetch } from '../api';
@@ -372,6 +374,8 @@ export default function TeacherCourses() {
   const [creating, setCreating] = useState(false);
   const [editingCourse, setEditingCourse] = useState(null);
   const [faqCourse, setFaqCourse] = useState(null);
+  const [dashboardCourse, setDashboardCourse] = useState(null);
+  const [summaryTarget, setSummaryTarget] = useState(null);
   const [attaching, setAttaching] = useState(null);
   const [managingEnrollments, setManagingEnrollments] = useState(null);
   const [detachingId, setDetachingId] = useState(null);
@@ -548,6 +552,8 @@ export default function TeacherCourses() {
     <div className="fu scrl" style={{ padding: 26, height: '100%' }}>
       {creating && <CourseFormModal onClose={() => setCreating(false)} onSaved={onCreated} />}
       {faqCourse && <CourseFaqModal course={faqCourse} onClose={() => setFaqCourse(null)} />}
+      {dashboardCourse && <QuestionDashboardModal course={dashboardCourse} onClose={() => setDashboardCourse(null)} />}
+      {summaryTarget && <VideoSummaryModal course={summaryTarget.course} video={summaryTarget.video} onClose={() => setSummaryTarget(null)} />}
       {editingCourse && <CourseFormModal course={editingCourse} onClose={() => setEditingCourse(null)} onSaved={onEdited} />}
 
       {managingEnrollments && (
@@ -754,6 +760,13 @@ export default function TeacherCourses() {
                         FAQ
                       </button>
                       <button
+                        onClick={(e) => { e.stopPropagation(); setDashboardCourse(course); }}
+                        title="學生提問次數、題目與影片熱度"
+                        style={{ background: 'none', border: '1px solid rgba(125,211,252,0.45)', borderRadius: 8, color: '#bae6fd', padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
+                      >
+                        提問
+                      </button>
+                      <button
                         onClick={(e) => { e.stopPropagation(); setEditingCourse(course); }}
                         style={{ background: 'none', border: '1px solid rgba(255,255,255,0.22)', borderRadius: 8, color: 'rgba(255,255,255,0.86)', padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
                       >
@@ -793,10 +806,10 @@ export default function TeacherCourses() {
                         </div>
                       ) : (
                         <div style={{ overflowX: 'auto' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6, minWidth: 620 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6, minWidth: 680 }}>
                           <div style={{
                             display: 'grid',
-                            gridTemplateColumns: '1fr 130px 100px 200px',
+                            gridTemplateColumns: '1fr 130px 100px 260px',
                             padding: '4px 14px',
                             color: 'rgba(255,255,255,0.32)',
                             fontSize: 10,
@@ -830,7 +843,7 @@ export default function TeacherCourses() {
                                 key={videoId}
                                 style={{
                                   display: 'grid',
-                                  gridTemplateColumns: '1fr 130px 100px 200px',
+                                  gridTemplateColumns: '1fr 130px 100px 260px',
                                   alignItems: 'center',
                                   padding: '10px 14px',
                                   borderRadius: 10,
@@ -866,6 +879,14 @@ export default function TeacherCourses() {
                                   {date ? new Date(date).toLocaleDateString('zh-TW') : '未記錄'}
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryTarget({ course, video })}
+                                    title="依這支影片的逐字稿產生重點"
+                                    style={RETRY_BUTTON_STYLE}
+                                  >
+                                    重點
+                                  </button>
                                   {canRetryProcessing && (
                                     <button
                                       onClick={() => setReprocessing(video)}

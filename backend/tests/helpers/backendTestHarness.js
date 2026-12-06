@@ -54,6 +54,8 @@ const VideoSegmentVideo = require('../../src/models/videoSegmentVideo.model');
 const Clip = require('../../src/models/clip.model');
 const UsageLog = require('../../src/models/usageLog.model');
 const Question = require('../../src/models/question.model');
+const VideoSummary = require('../../src/models/videoSummary.model');
+const AnswerRating = require('../../src/models/answerRating.model');
 const LineBindToken = require('../../src/models/lineBindToken.model');
 const LineLoginState = require('../../src/models/lineLoginState.model');
 const Faq = require('../../src/models/faq.model');
@@ -97,6 +99,8 @@ const store = {
   clips: [],
   usageLogs: [],
   questions: [],
+  videoSummaries: [],
+  answerRatings: [],
   lineBindTokens: [],
   lineLoginStates: [],
   faqs: [],
@@ -1100,14 +1104,39 @@ function installModelStubs() {
   };
 
   Question.create = async (payload) => {
-    store.questions.push({
-      _id: newObjectId(),
+    const document = {
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
       ...payload,
-    });
+      _id: payload._id || newObjectId(),
+    };
+    store.questions.push(document);
+    return document;
   };
   Question.find = (query = {}) => createQuery(store.questions.filter((item) => matchesQuery(item, query)));
+  Question.findOne = (query = {}) => createQuery(store.questions.find((item) => matchesQuery(item, query)) || null);
   Question.countDocuments = async (query = {}) => store.questions.filter((item) => matchesQuery(item, query)).length;
   Question.deleteMany = async (query = {}) => deleteManyInStore(store.questions, query);
+
+  VideoSummary.findOne = (query = {}) => createQuery(
+    store.videoSummaries.find((item) => matchesQuery(item, query)) || null,
+  );
+  VideoSummary.findOneAndUpdate = async (query, update, options = {}) => findOneAndUpdateInStore(
+    store.videoSummaries,
+    query,
+    update,
+    options,
+  );
+  AnswerRating.find = (query = {}) => createQuery(store.answerRatings.filter((item) => matchesQuery(item, query)));
+  AnswerRating.findOne = (query = {}) => createQuery(
+    store.answerRatings.find((item) => matchesQuery(item, query)) || null,
+  );
+  AnswerRating.findOneAndUpdate = async (query, update, options = {}) => findOneAndUpdateInStore(
+    store.answerRatings,
+    query,
+    update,
+    options,
+  );
 
   Conversation.create = async (payload) => {
     const now = new Date().toISOString();
@@ -1436,6 +1465,8 @@ function resetStore() {
   store.clips.length = 0;
   store.usageLogs.length = 0;
   store.questions.length = 0;
+  store.videoSummaries.length = 0;
+  store.answerRatings.length = 0;
   store.lineBindTokens.length = 0;
   store.lineLoginStates.length = 0;
   store.faqs.length = 0;
