@@ -175,7 +175,7 @@ function createYouTubeApiError(message, responseText, status) {
   return error;
 }
 
-async function fetchAccessToken({ fetchImpl = global.fetch } = {}) {
+async function fetchAccessToken({ fetchImpl = global.fetch, signal } = {}) {
   if (env.youtubeUploadAccessToken) {
     return env.youtubeUploadAccessToken;
   }
@@ -204,6 +204,7 @@ async function fetchAccessToken({ fetchImpl = global.fetch } = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      signal,
     });
 
     if (!response.ok) {
@@ -230,7 +231,7 @@ async function fetchAccessToken({ fetchImpl = global.fetch } = {}) {
 
 async function createUploadSession({ filePath, title, description, mimeType, privacyStatus = 'unlisted', fetchImpl = global.fetch, signal, now = new Date() } = {}) {
   assertFetch(fetchImpl);
-  const accessToken = await fetchAccessToken({ fetchImpl });
+  const accessToken = await fetchAccessToken({ fetchImpl, signal });
   const fileSize = statSync(filePath).size;
   const contentType = mimeType || guessMimeType(filePath);
   let response;
@@ -278,7 +279,7 @@ async function sendUploadContent({ session, accessToken, mimeType, filePath, fet
 async function queryUploadSession({ session, fetchImpl = global.fetch, signal } = {}) {
   if (!session?.url || !Number.isFinite(session.fileSize)) return { status: null, result: 'session_missing', youtubeVideoId: null };
   try {
-    const accessToken = await fetchAccessToken({ fetchImpl });
+    const accessToken = await fetchAccessToken({ fetchImpl, signal });
     const response = await fetchImpl(session.url, { method: 'PUT', signal, redirect: 'manual',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Length': '0', 'Content-Range': `bytes */${session.fileSize}` } });
     const status = response.status === 200 && String(response.headers?.get?.('x-http-status-code-override')) === '308' ? 308 : response.status;
