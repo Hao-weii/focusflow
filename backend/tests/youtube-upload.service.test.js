@@ -160,6 +160,132 @@ describe('youtubeUpload.service', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, youtubeUploadService.YOUTUBE_TOKEN_URL);
     assert.equal(calls[0].options.body.get('grant_type'), 'refresh_token');
+    assert.equal(calls[0].options.signal, undefined);
+  });
+
+  it('createUploadSession 與 queryUploadSession 把 signal 傳給 token refresh', async () => {
+    const createdSignal = new AbortController().signal;
+    const createdCalls = [];
+    await youtubeUploadService.createUploadSession({
+      filePath: tempFilePath,
+      title: 'Lecture upload',
+      fetchImpl: async (url, options = {}) => {
+        createdCalls.push({ url: String(url), signal: options.signal });
+        if (String(url).includes('oauth2.googleapis.com/token')) {
+          return jsonResponse({ access_token: 'access-token-for-tests' });
+        }
+        return jsonResponse({}, { headers: { location: 'https://upload.youtube.test/session-1' } });
+      },
+      signal: createdSignal,
+    });
+
+    const createdTokenCall = createdCalls.find((call) => call.url.includes('oauth2.googleapis.com/token'));
+    assert.equal(createdTokenCall.signal, createdSignal);
+    assert.ok(createdCalls.some((call) => call.url.includes('uploadType=resumable')));
+
+    const querySignal = new AbortController().signal;
+    const queryCalls = [];
+    await youtubeUploadService.queryUploadSession({
+      session: { url: 'https://upload.youtube.test/session-1', fileSize: 16 },
+      fetchImpl: async (url, options = {}) => {
+        queryCalls.push({ url: String(url), signal: options.signal });
+        if (String(url).includes('oauth2.googleapis.com/token')) {
+          return jsonResponse({ access_token: 'access-token-for-tests' });
+        }
+        return jsonResponse({ id: 'ytVideo123' }, { status: 201 });
+      },
+      signal: querySignal,
+    });
+
+    const queryTokenCall = queryCalls.find((call) => call.url.includes('oauth2.googleapis.com/token'));
+    assert.equal(queryTokenCall.signal, querySignal);
+    assert.equal(queryCalls.length, 2);
+  });
+
+  it('token refresh 被中止時 createUploadSession 停止且不再建立上傳工作階段', async () => {
+    const controller = new AbortController();
+    const calls = [];
+    let markTokenFetchStarted;
+    const tokenFetchStarted = new Promise((resolve) => {
+      markTokenFetchStarted = resolve;
+    });
+    const fetchImpl = (url, options = {}) => new Promise((resolve, reject) => {
+      calls.push({ url: String(url), signal: options.signal });
+      if (!String(url).includes('oauth2.googleapis.com/token')) {
+        reject(new Error('must not proceed past token refresh'));
+        return;
+      }
+      if (!options.signal) {
+        reject(new Error('token refresh fetch did not receive a signal'));
+        return;
+      }
+      const abort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+      options.signal.addEventListener('abort', abort, { once: true });
+      if (options.signal.aborted) abort();
+      markTokenFetchStarted();
+    });
+
+    const pending = youtubeUploadService.createUploadSession({
+      filePath: tempFilePath,
+      title: 'Lecture upload',
+      fetchImpl,
+      signal: controller.signal,
+    });
+    await Promise.race([
+      tokenFetchStarted,
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('token refresh fetch was not called')), 1000);
+      }),
+    ]);
+    controller.abort();
+
+    await assert.rejects(pending, (error) => error.name === 'AbortError');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].signal, controller.signal);
+    assert.equal(calls[0].url, youtubeUploadService.YOUTUBE_TOKEN_URL);
+  });
+
+  it('token refresh 被中止時 queryUploadSession 不再查詢上傳工作階段', async () => {
+    const controller = new AbortController();
+    const calls = [];
+    let markTokenFetchStarted;
+    const tokenFetchStarted = new Promise((resolve) => {
+      markTokenFetchStarted = resolve;
+    });
+    const fetchImpl = (url, options = {}) => new Promise((resolve, reject) => {
+      calls.push({ url: String(url), signal: options.signal });
+      if (!String(url).includes('oauth2.googleapis.com/token')) {
+        reject(new Error('must not proceed past token refresh'));
+        return;
+      }
+      if (!options.signal) {
+        reject(new Error('token refresh fetch did not receive a signal'));
+        return;
+      }
+      const abort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+      options.signal.addEventListener('abort', abort, { once: true });
+      if (options.signal.aborted) abort();
+      markTokenFetchStarted();
+    });
+
+    const pending = youtubeUploadService.queryUploadSession({
+      session: { url: 'https://upload.youtube.test/session-1', fileSize: 16 },
+      fetchImpl,
+      signal: controller.signal,
+    });
+    await Promise.race([
+      tokenFetchStarted,
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('token refresh fetch was not called')), 1000);
+      }),
+    ]);
+    controller.abort();
+
+    const result = await pending;
+    assert.deepEqual(result, { status: null, result: 'query_failed', youtubeVideoId: null });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].signal, controller.signal);
+    assert.equal(calls[0].url, youtubeUploadService.YOUTUBE_TOKEN_URL);
   });
 
   it('uploadLocalVideo 走完 resumable upload 並回傳播放資訊', async () => {
