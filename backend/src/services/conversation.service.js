@@ -5,7 +5,7 @@ const AppError = require('../utils/appError');
 const { assertObjectId } = require('../utils/objectId');
 const { assertCanAccessCourse } = require('./courseAccess.service');
 const { contextualizeQuestion, normalizeHistory } = require('./contextualQuestion.service');
-const { askQuestion, recordFailedAsk, preflightCurrentSegment } = require('./qa.service');
+const { askQuestion, recordFailedAsk, preflightCurrentSegment, QA_TEMPORARY_FAILURE_MESSAGE } = require('./qa.service');
 const { assertCanAsk, assertDailyAskAvailable } = require('./askLimits.service');
 const { summarizeTextForLog } = require('../utils/logPreview');
 
@@ -181,13 +181,17 @@ async function runQuestion({ user, conversation, userMessage, history, assistant
       question: userMessage.content,
       source: 'api',
       error,
-      answer: '回答產生失敗，請稍後重新產生。',
+      answer: error?.code === 'QA_PROVIDER_UNAVAILABLE'
+        ? QA_TEMPORARY_FAILURE_MESSAGE
+        : '回答產生失敗，請稍後重新產生。',
       currentSegment,
     });
     const failedPayload = {
       conversationId: conversation._id,
       role: 'assistant',
-      content: '回答產生失敗，請稍後重新產生。',
+      content: error?.code === 'QA_PROVIDER_UNAVAILABLE'
+        ? QA_TEMPORARY_FAILURE_MESSAGE
+        : '回答產生失敗，請稍後重新產生。',
       status: 'failed',
       replyToMessageId: userMessage._id,
       errorCode: error?.code || 'INTERNAL_SERVER_ERROR',

@@ -50,7 +50,14 @@ function buildMockEmbedding(text, dimensions = env.qaMockEmbeddingDimensions) {
   return vector.map((value) => value / magnitude);
 }
 
-async function embedWithOpenAI(text) {
+function providerReachabilityError(error, message) {
+  if (error?.name === 'AbortError') throw error;
+  return new AppError(message, 502, 'EMBEDDING_PROVIDER_ERROR', {
+    timedOut: error?.name === 'TimeoutError',
+  });
+}
+
+async function embedWithOpenAI(text, { signal } = {}) {
   if (!env.openaiApiKey) {
     throw new AppError(
       'OPENAI_API_KEY is required for OpenAI embeddings.',
@@ -61,7 +68,7 @@ async function embedWithOpenAI(text) {
 
   let response;
   try {
-    response = await fetch('https://api.openai.com/v1/embeddings', {
+    response = await fetchWithRetry('https://api.openai.com/v1/embeddings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -71,9 +78,10 @@ async function embedWithOpenAI(text) {
         input: text,
         model: env.openaiEmbeddingModel,
       }),
-    });
-  } catch {
-    throw new AppError('Failed to reach the OpenAI embedding provider.', 502, 'EMBEDDING_PROVIDER_ERROR');
+      signal,
+    }, { timeoutMs: env.qaEmbeddingTimeoutMs, retries: 0 });
+  } catch (error) {
+    throw providerReachabilityError(error, 'Failed to reach the OpenAI embedding provider.');
   }
 
   if (!response.ok) {
@@ -83,14 +91,14 @@ async function embedWithOpenAI(text) {
   let payload;
   try {
     payload = await response.json();
-  } catch {
-    throw new AppError('OpenAI embedding response was invalid JSON.', 502, 'EMBEDDING_PROVIDER_ERROR');
+  } catch (error) {
+    throw providerReachabilityError(error, 'OpenAI embedding response was invalid JSON.');
   }
 
   return payload.data?.[0]?.embedding || [];
 }
 
-async function embedWithGemini(text) {
+async function embedWithGemini(text, { signal } = {}) {
   const key = env.geminiApiKey;
   if (!key) {
     throw new AppError(
@@ -129,11 +137,12 @@ async function embedWithGemini(text) {
           // Stable REST 以文字 instruction 取代 preview taskType，並以 snake_case 指定輸出維度。
           output_dimensionality: GEMINI_QUERY_EMBEDDING_DIMENSIONS,
         }),
+        signal,
       },
       { timeoutMs: env.qaEmbeddingTimeoutMs, retries: 2, retryDelayMs: env.qaProviderRetryDelayMs },
     );
-  } catch {
-    throw new AppError('Failed to reach the Gemini embedding provider.', 502, 'EMBEDDING_PROVIDER_ERROR');
+  } catch (error) {
+    throw providerReachabilityError(error, 'Failed to reach the Gemini embedding provider.');
   }
 
   if (!response.ok) {
@@ -143,17 +152,17 @@ async function embedWithGemini(text) {
   let payload;
   try {
     payload = await response.json();
-  } catch {
-    throw new AppError('Gemini embedding response was invalid JSON.', 502, 'EMBEDDING_PROVIDER_ERROR');
+  } catch (error) {
+    throw providerReachabilityError(error, 'Gemini embedding response was invalid JSON.');
   }
 
   geminiUsage.record(key, 'embedding', model, payload.usageMetadata);
   return normalizeEmbeddingVector(payload.embedding?.values, GEMINI_QUERY_EMBEDDING_DIMENSIONS);
 }
 
-async function embedQuery(text) {
-  if (env.qaQueryEmbeddingProvider === 'openai') return embedWithOpenAI(text);
-  if (env.qaQueryEmbeddingProvider === 'gemini') return embedWithGemini(text);
+async function embedQuery(text, { signal } = {}) {
+  if (env.qaQueryEmbeddingProvider === 'openai') return embedWithOpenAI(text, { signal });
+  if (env.qaQueryEmbeddingProvider === 'gemini') return embedWithGemini(text, { signal });
   return buildMockEmbedding(text);
 }
 

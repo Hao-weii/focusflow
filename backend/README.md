@@ -54,7 +54,7 @@ recut 模型與額度暫透過設定轉接函式讀 `RECUT_GEMINI_MODEL`、`RECU
 
 問答設定有幾個限制：`QA_ANSWER_PROVIDER=gemini` 必須設定 `GEMINI_API_KEY`，缺少時直接回設定錯誤，不會改用其他方式；`QA_VECTOR_SEARCH_MODE=atlas` 不能搭配 `QA_QUERY_EMBEDDING_PROVIDER=mock`。服務是否可用，看 `/health` 的 `runtime.qa`、`runtime.line`、`runtime.youtubeUpload`，不以 `.env` 有填值推定。
 
-呼叫 Gemini 有逾時：產生回答 20 秒（`QA_ANSWER_TIMEOUT_MS`）、embedding 8 秒（`QA_EMBEDDING_TIMEOUT_MS`）。逾時、429、5xx 或連線失敗會重試，產生回答 1 次、embedding 2 次；400、401、403 不重試。產生回答仍失敗才改用範本回答，回覆標示 `[MVP fallback]`；embedding 仍失敗則回 `EMBEDDING_PROVIDER_ERROR`。2026-11-03 查正式站：286 次提問中降級 3 次、失敗 5 次，其中一次等了 227 秒才失敗，所以加上逾時與重試。
+呼叫 Gemini 有單次嘗試逾時，而且含讀完整個 JSON 回應（這兩支 API 不是 token 串流）：產生回答 30 秒（`QA_ANSWER_TIMEOUT_MS`）、embedding 10 秒（`QA_EMBEDDING_TIMEOUT_MS`）。呼叫端若有 AbortSignal，會與逾時合併。逾時、429、5xx 或連線失敗會重試，產生回答再 1 次、embedding 再 2 次，每次重新計時；400、401、403 不重試。學生從網頁或 LINE 提問時，逾時或上游錯誤會得到「系統暫時忙碌，請稍後再試一次。」（`QA_PROVIDER_UNAVAILABLE`），不會看到上游原文；LINE 的 reply token 不能用時改走 push。2026-11-03 查正式站：286 次提問中降級 3 次、失敗 5 次，其中一次等了 227 秒才失敗，所以加上逾時與重試。
 
 例：本機沒有金鑰 → 設定 `mock`／`template`／`memory` → `/health` 的 `runtime.qa` 顯示可用，但回答只是模擬結果。
 
