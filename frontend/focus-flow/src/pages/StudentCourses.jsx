@@ -7,6 +7,8 @@ import CitationRetrievalLabel from '../components/CitationRetrievalLabel';
 import LineLinkButton from '../components/LineLinkButton';
 import brandMark from '../assets/mark-white.svg';
 import { apiFetch, apiStream, getUser } from '../api';
+import AnswerRatingButtons from '../components/AnswerRatingButtons';
+import VideoKeyPoints from '../components/VideoKeyPoints';
 import { recoverLocalPlayback, resolveVideoPlayback } from './studentPlayback';
 import {
   findExtendedResourcesQuestion,
@@ -660,6 +662,21 @@ function QAPanel({ courseId, courseName = '', videos = [], onJumpToVideo, active
     return () => document.removeEventListener('mousedown', closeOnOutside);
   }, [compact, historyOpen]);
 
+  async function rateAnswer(message, rating) {
+    const previous = message.answerRating;
+    setMessages((items) => items.map((item) => (item.id === message.id ? { ...item, answerRating: rating } : item)));
+    try {
+      await apiFetch(`/questions/${encodeURIComponent(message.questionId)}/rating`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating }),
+      });
+    } catch (reason) {
+      setMessages((items) => items.map((item) => (item.id === message.id ? { ...item, answerRating: previous } : item)));
+      setError(reason.message || '無法記下評價');
+    }
+  }
+
   function cancelRequests() {
     generationRef.current += 1;
     stoppedPollingGenerationRef.current = null;
@@ -963,6 +980,12 @@ function QAPanel({ courseId, courseName = '', videos = [], onJumpToVideo, active
           <AnswerContent answer={result.answer} />
           {result.status === 'completed' && canCopyAnswer(navigator.clipboard) && (
             <CopyAnswerButton answer={result.answer} />
+          )}
+          {result.status === 'completed' && result.questionId && (
+            <AnswerRatingButtons
+              value={result.answerRating}
+              onRate={(rating) => rateAnswer(result, rating)}
+            />
           )}
           {result.status === 'failed' && (
             <RetryAnswerButton onClick={() => retryAnswer(result)} disabled={loading} />
@@ -1391,6 +1414,13 @@ export default function StudentCourses() {
                 <button type="button" className="study-control" {...playlistTriggerProps}>影片清單 {playlistOpen ? '▴' : '▾'}</button>
               )}
             </div>
+            {playing && (
+              <VideoKeyPoints
+                courseId={selectedCourse._id}
+                videoId={playing._id || playing.id}
+                onSeek={(startSec) => jumpToVideo(playingVid, startSec, `summary:${startSec}`)}
+              />
+            )}
             {compact && (
               <div className="study-tabs" role="tablist" aria-label="問答與影片清單">
                 <button type="button" role="tab" className="study-tab" aria-selected={mobileTab === 'qa'} aria-label="AI 問答" title="AI 問答" onClick={() => setMobileTab('qa')}>

@@ -44,6 +44,7 @@ const messageSchema = new mongoose.Schema(
     errorCode: { type: String, default: null, trim: true },
     sources: { type: [sourceSchema], default: [] },
     standaloneQuestion: { type: String, default: null, trim: true },
+    questionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Question', default: null },
     runtime: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true, collection: 'messages' },

@@ -13,6 +13,7 @@ const conversationRoutes = require('./conversation.routes');
 const shortsRoutes = require('./shorts.routes');
 const shortScriptRoutes = require('./short-script.routes');
 const feedbackRoutes = require('./feedback.routes');
+const learningInsightsRoutes = require('./learningInsights.routes');
 
 const router = express.Router();
 const consentLifecycle = require('../services/recutConsentLifecycle.service').configureRecutConsentLifecycle();
@@ -26,6 +27,7 @@ router.use('/', require('./recut-consent.routes').createRecutConsentRouter({ ser
 } }));
 
 router.use('/recut-worker', require('./recut-worker.routes'));
+router.use('/', learningInsightsRoutes);
 router.use('/auth', authRoutes);
 router.use('/courses', courseRoutes);
 router.use('/qa', qaRoutes);

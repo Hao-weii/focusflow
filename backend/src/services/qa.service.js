@@ -18,7 +18,7 @@ const { generateAnswer, isNoAnswerReply } = require('./answerGeneration.service'
 const { recordUsage } = require('./usageLog.service');
 const { assertQaQuotaAvailable } = require('./costControl.service');
 const { assertCanAsk } = require('./askLimits.service');
-const { recordQuestion } = require('./questionRecording.service');
+const { recordQuestion, readRecordedQuestionId } = require('./questionRecording.service');
 const {
   isFaqCacheEnabled,
   findFaqByExactQuestion,
@@ -1066,6 +1066,7 @@ function buildQaResponse({
     answerStatus: buildAnswerStatus(runtime, citations, { noAnswerReply }),
     clip: noAnswerReply ? null : clip,
     runtime,
+    questionId: readRecordedQuestionId(runtime),
   };
 }
 

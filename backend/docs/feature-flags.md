@@ -16,6 +16,7 @@
 | `YOUTUBE_UPLOAD_CLEANUP_MAX_AGE_DAYS`／`MIN_FREE_GB`／`MIN_AGE_DAYS`：清理的保留期與空間門檻 | [環境設定](../src/config/env.js)、[清理服務](../src/services/youtubeLifecycle.service.js) | env；調整參數 | 重啟後端 |
 | `SHORTS_SYNC_INTERVAL_MS`：同步週期，`0` 停用排程 | [環境設定](../src/config/env.js)、[同步服務](../src/services/shortsSync.service.js) | env | 重啟後端 |
 | `QA_VISUAL_RETRIEVAL_ENABLED`：影像與文字並行查詢 | [環境設定](../src/config/env.js)、[問答服務](../src/services/qa.service.js) | env | 重啟後端 |
+| `SUMMARY_PROVIDER`：影片重點整理。`gemini` 呼叫回答模型；`mock` 只依逐字稿組重點 | [環境設定](../src/config/env.js)、[重點服務](../src/services/videoSummary.service.js) | env；每次產生時讀取 | 不需重啟，下一次產生生效 |
 | `QA_VISUAL_MATCH_LIMIT`／`QA_VISUAL_MIN_SCORE`：影像數量與分數門檻 | [環境設定](../src/config/env.js) | env；調整參數 | 重啟後端 |
 | `ENABLE_GEMINI_VIDEO_EMBEDDING`：允許產生影像搜尋向量（一串用來比較內容的數字） | [處理設定](../../STT_Whisper/src/config.py) | 處理程序的 env | 下次啟動處理程序讀取 |
 | `--upload`：將影像向量寫入資料庫 | [影像處理入口](../../STT_Whisper/src/video_multimodal_pipeline.py) | 指令參數 | 每次執行指定 |
