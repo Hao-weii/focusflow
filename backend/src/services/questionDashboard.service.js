@@ -3,6 +3,7 @@ const User = require('../models/user.model');
 const Video = require('../models/video.model');
 const Enrollment = require('../models/enrollment.model');
 const AnswerRating = require('../models/answerRating.model');
+const QuizAttempt = require('../models/quizAttempt.model');
 const { ANSWER_RATINGS } = require('../models/answerRating.model');
 const AppError = require('../utils/appError');
 const { assertObjectId } = require('../utils/objectId');
@@ -53,6 +54,73 @@ function presentQuestion(question, student) {
   };
 }
 
+function attemptTime(attempt) {
+  return new Date(attempt?.answeredAt || attempt?.createdAt || 0).getTime();
+}
+
+function firstAttemptsByItem(attempts) {
+  const first = new Map();
+  for (const attempt of attempts || []) {
+    const key = idOf(attempt.quizItemId);
+    if (!key) continue;
+    const previous = first.get(key);
+    if (!previous || attemptTime(attempt) < attemptTime(previous)) first.set(key, attempt);
+  }
+  return [...first.values()];
+}
+
+function accuracyOf(attempts) {
+  const first = firstAttemptsByItem(attempts);
+  const answered = first.length;
+  if (!answered) return null;
+  const correct = first.filter((attempt) => attempt.correct === true).length;
+  return { correct, answered, rate: correct / answered };
+}
+
+function attemptsByStudent(attempts) {
+  const grouped = new Map();
+  for (const attempt of attempts || []) {
+    const studentId = idOf(attempt.userId);
+    if (!studentId) continue;
+    const rows = grouped.get(studentId) || [];
+    rows.push(attempt);
+    grouped.set(studentId, rows);
+  }
+  return grouped;
+}
+
+function optionAt(attempt, index) {
+  const options = Array.isArray(attempt?.options) ? attempt.options : [];
+  return options[index] ?? '';
+}
+
+function wrongQuizItemsFrom(attempts, videosById) {
+  const latest = new Map();
+  for (const attempt of attempts || []) {
+    const key = idOf(attempt.quizItemId);
+    if (!key) continue;
+    const previous = latest.get(key);
+    const time = new Date(attempt.answeredAt || attempt.createdAt || 0).getTime();
+    const previousTime = previous ? new Date(previous.answeredAt || previous.createdAt || 0).getTime() : -1;
+    if (!previous || time >= previousTime) latest.set(key, attempt);
+  }
+  return [...latest.values()]
+    .filter((attempt) => attempt.correct === false)
+    .sort((left, right) => new Date(right.answeredAt || right.createdAt || 0) - new Date(left.answeredAt || left.createdAt || 0))
+    .map((attempt) => ({
+      attemptId: idOf(attempt._id),
+      itemId: idOf(attempt.quizItemId),
+      videoId: idOf(attempt.videoId),
+      videoTitle: videosById.get(idOf(attempt.videoId))?.title || '課程影片',
+      question: attempt.question || '',
+      chosenOption: optionAt(attempt, attempt.chosenIndex),
+      correctOption: optionAt(attempt, attempt.correctIndex),
+      explanation: attempt.explanation || '',
+      startSec: attempt.startSec ?? null,
+      answeredAt: attempt.answeredAt || attempt.createdAt || null,
+    }));
+}
+
 function sortStudents(students, sort, order) {
   const direction = order === 'asc' ? 1 : -1;
   const nameDirection = order === 'desc' ? -1 : 1;
@@ -62,6 +130,17 @@ function sortStudents(students, sort, order) {
       if (byName !== 0) return byName * nameDirection;
       return right.questionCount - left.questionCount;
     }
+    if (sort === 'accuracy') {
+      const leftRate = left.accuracy?.rate;
+      const rightRate = right.accuracy?.rate;
+      const leftKnown = Number.isFinite(leftRate);
+      const rightKnown = Number.isFinite(rightRate);
+      if (!leftKnown && !rightKnown) return left.name.localeCompare(right.name, 'zh-Hant');
+      if (!leftKnown) return 1;
+      if (!rightKnown) return -1;
+      if (leftRate !== rightRate) return (leftRate - rightRate) * direction;
+      return left.name.localeCompare(right.name, 'zh-Hant');
+    }
     if (left.questionCount !== right.questionCount) return (left.questionCount - right.questionCount) * direction;
     return left.name.localeCompare(right.name, 'zh-Hant');
   });
@@ -69,11 +148,12 @@ function sortStudents(students, sort, order) {
 
 async function listStudentQuestionCounts({ user, courseId, sort = 'count', order }) {
   const course = await loadManagedCourse(user, courseId);
-  const resolvedSort = sort === 'name' ? 'name' : 'count';
+  const resolvedSort = sort === 'name' ? 'name' : sort === 'accuracy' ? 'accuracy' : 'count';
   const resolvedOrder = order === 'asc' || order === 'desc' ? order : (resolvedSort === 'name' ? 'asc' : 'desc');
-  const [enrollments, questions] = await Promise.all([
+  const [enrollments, questions, attempts] = await Promise.all([
     Enrollment.find(buildActiveEnrollmentFilter({ courseId: course._id })).lean(),
     Question.find({ courseId: course._id }).select('userId').lean(),
+    QuizAttempt.find({ courseId: course._id }).lean(),
   ]);
   const counts = new Map();
   for (const question of toPlain(questions) || []) {
@@ -81,8 +161,9 @@ async function listStudentQuestionCounts({ user, courseId, sort = 'count', order
     if (!studentId) continue;
     counts.set(studentId, (counts.get(studentId) || 0) + 1);
   }
+  const attemptMap = attemptsByStudent(toPlain(attempts) || []);
   const enrolledIds = new Set((toPlain(enrollments) || []).map((item) => idOf(item.studentId)).filter(Boolean));
-  const ids = [...new Set([...enrolledIds, ...counts.keys()])];
+  const ids = [...new Set([...enrolledIds, ...counts.keys(), ...attemptMap.keys()])];
   const users = ids.length
     ? toPlain(await User.find({ _id: { $in: ids } }).select('name email role').lean()) || []
     : [];
@@ -94,6 +175,7 @@ async function listStudentQuestionCounts({ user, courseId, sort = 'count', order
       name: student?.name || '未命名學生',
       email: student?.email || '',
       questionCount: counts.get(studentId) || 0,
+      accuracy: accuracyOf(attemptMap.get(studentId) || []),
       enrolled: enrolledIds.has(studentId),
     };
   }), resolvedSort, resolvedOrder);
@@ -104,17 +186,24 @@ async function listStudentQuestionCounts({ user, courseId, sort = 'count', order
 async function listStudentQuestions({ user, courseId, studentId }) {
   const course = await loadManagedCourse(user, courseId);
   assertObjectId(studentId, 'student');
-  const [student, enrollment, questions] = await Promise.all([
+  const [student, enrollment, questions, attempts] = await Promise.all([
     User.findById(studentId).select('name email role'),
     Enrollment.findOne(buildActiveEnrollmentFilter({ courseId: course._id, studentId })),
     Question.find({ courseId: course._id, userId: studentId }).select('userId question answer status source matches askedAt createdAt').lean(),
+    QuizAttempt.find({ courseId: course._id, userId: studentId }).lean(),
   ]);
   const rows = toPlain(questions) || [];
-  if (!student && !enrollment && !rows.length) {
+  const attemptRows = toPlain(attempts) || [];
+  if (!student && !enrollment && !rows.length && !attemptRows.length) {
     throw new AppError('Student not found.', 404, 'STUDENT_NOT_FOUND');
   }
   const plainStudent = toPlain(student);
   rows.sort((left, right) => new Date(right.askedAt || right.createdAt || 0) - new Date(left.askedAt || left.createdAt || 0));
+  const videoIds = [...new Set(attemptRows.map((attempt) => idOf(attempt.videoId)).filter(Boolean))];
+  const videos = videoIds.length
+    ? toPlain(await Video.find({ _id: { $in: videoIds } }).select('title').lean()) || []
+    : [];
+  const videosById = new Map(videos.map((video) => [idOf(video._id), video]));
   return {
     student: {
       userId: studentId,
@@ -123,6 +212,8 @@ async function listStudentQuestions({ user, courseId, studentId }) {
       enrolled: Boolean(enrollment),
     },
     questions: rows.map((question) => presentQuestion(question, plainStudent)),
+    quizAccuracy: accuracyOf(attemptRows),
+    wrongQuizItems: wrongQuizItemsFrom(attemptRows, videosById),
   };
 }
 
@@ -136,12 +227,14 @@ async function getQuestionHeatmap({ user, courseId, videoId }) {
     throw new AppError('Video not found.', 404, 'VIDEO_NOT_FOUND');
   }
   const videoIds = collectVideoIds(video);
-  const questions = toPlain(await Question.find({ courseId: course._id })
-    .select('status matches')
-    .lean()) || [];
-  const heatmap = aggregateQuestionHeatmap(questions, {
+  const [questions, attempts] = await Promise.all([
+    Question.find({ courseId: course._id }).select('status matches').lean(),
+    QuizAttempt.find({ courseId: course._id }).select('videoId startSec correct').lean(),
+  ]);
+  const heatmap = aggregateQuestionHeatmap(toPlain(questions) || [], {
     videoIds,
     durationSec: video.durationSec ?? video.duration_sec ?? null,
+    wrongAttempts: toPlain(attempts) || [],
   });
   return {
     videoId: idOf(video._id),
