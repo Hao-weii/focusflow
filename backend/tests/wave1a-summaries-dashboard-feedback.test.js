@@ -169,6 +169,42 @@ describe('wave 1a routes', () => {
     assert.deepEqual(store.videoSummaries[0].points, []);
   });
 
+  it('a hanging Gemini summary call times out into the failed state instead of spinning forever', async () => {
+    const originalFetch = global.fetch;
+    const originalProvider = process.env.SUMMARY_PROVIDER;
+    const originalKey = env.geminiEnvironmentApiKey;
+    const originalTimeout = env.qaAnswerTimeoutMs;
+    let geminiCalls = 0;
+    process.env.SUMMARY_PROVIDER = 'gemini';
+    env.geminiApiKey = 'wave1a-test-key';
+    env.qaAnswerTimeoutMs = 30;
+    global.fetch = async (url, options = {}) => {
+      if (!String(url).includes('generativelanguage.googleapis.com')) return originalFetch(url, options);
+      geminiCalls += 1;
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+      });
+    };
+    try {
+      const startedAt = Date.now();
+      const summary = await generateVideoSummary({
+        user: teacherUser(),
+        courseId: ids.publishedCourse,
+        videoId: ids.publishedVideo,
+      });
+      assert.equal(summary.status, 'failed');
+      assert.deepEqual(summary.points, []);
+      assert.equal(geminiCalls, 2);
+      assert.ok(Date.now() - startedAt < 5000);
+    } finally {
+      global.fetch = originalFetch;
+      if (originalProvider === undefined) delete process.env.SUMMARY_PROVIDER;
+      else process.env.SUMMARY_PROVIDER = originalProvider;
+      env.geminiApiKey = originalKey;
+      env.qaAnswerTimeoutMs = originalTimeout;
+    }
+  });
+
   it('shows no-transcript and failed states, lets the teacher edit, and lets a student seek the saved points', async () => {
     const beforeGenerate = await jsonRequest(
       serverContext.baseUrl,
