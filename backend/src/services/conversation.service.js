@@ -6,6 +6,7 @@ const { assertObjectId } = require('../utils/objectId');
 const { assertCanAccessCourse } = require('./courseAccess.service');
 const { contextualizeQuestion, normalizeHistory } = require('./contextualQuestion.service');
 const { askQuestion, recordFailedAsk, preflightCurrentSegment, QA_TEMPORARY_FAILURE_MESSAGE } = require('./qa.service');
+const AnswerRating = require('../models/answerRating.model');
 const { assertCanAsk, assertDailyAskAvailable } = require('./askLimits.service');
 const { summarizeTextForLog } = require('../utils/logPreview');
 
@@ -20,6 +21,8 @@ function publicMessage(message) {
     errorCode: message.errorCode || null,
     sources: message.sources || [],
     standaloneQuestion: message.standaloneQuestion || null,
+    questionId: message.questionId ? String(message.questionId) : null,
+    answerRating: message.answerRating || null,
     createdAt: message.createdAt,
     updatedAt: message.updatedAt,
   };
@@ -92,7 +95,15 @@ async function loadOwnedConversation({ user, conversationId }) {
 async function listMessages({ user, conversationId }) {
   await loadOwnedConversation({ user, conversationId });
   const messages = await Message.find({ conversationId }).sort({ createdAt: 1 }).lean();
-  return messages.map(publicMessage);
+  const questionIds = messages.map((message) => message.questionId).filter(Boolean);
+  const ratings = questionIds.length
+    ? await AnswerRating.find({ userId: user.id, questionId: { $in: questionIds } }).lean()
+    : [];
+  const ratingByQuestion = new Map((ratings || []).map((rating) => [String(rating.questionId), rating.rating]));
+  return messages.map((message) => publicMessage({
+    ...message,
+    answerRating: ratingByQuestion.get(String(message.questionId)) || null,
+  }));
 }
 
 function historyFromMessages(messages) {
@@ -139,6 +150,7 @@ async function runQuestion({ user, conversation, userMessage, history, assistant
       errorCode: null,
       sources,
       standaloneQuestion: contextual.standaloneQuestion,
+      questionId: result.questionId || null,
       runtime,
     };
     const savedAssistant = assistantMessage

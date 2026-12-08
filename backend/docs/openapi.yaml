@@ -2216,6 +2216,262 @@ paths:
           $ref: '#/components/responses/VideoNotFoundError'
         '503':
           $ref: '#/components/responses/FaqInvalidationFailedError'
+  /api/v1/courses/{courseId}/videos/{videoId}/summary:
+    get:
+      tags: [Videos]
+      summary: 讀取影片重點整理
+      description: |
+        修課學生、授課教師與管理員可讀取。不會自動產生。
+        status 為 not_generated、no_transcript、failed 或 ready。
+      operationId: getVideoSummary
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 重點整理狀態
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseAccessDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+    post:
+      tags: [Videos]
+      summary: 產生影片重點整理
+      description: |
+        僅授課教師或管理員。只使用這支影片的逐字稿，並在伺服器核對每個時間點。
+        沒有逐字稿時 status 為 no_transcript；無法對上時間時 status 為 failed，且不儲存未驗證的時間。
+      operationId: generateVideoSummary
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 已產生或已記錄失敗狀態
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+    patch:
+      tags: [Videos]
+      summary: 編輯影片重點整理
+      description: 僅授課教師或管理員。時間點必須落在影片長度內，或對得上逐字稿片段。
+      operationId: updateVideoSummary
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [points]
+              properties:
+                points:
+                  type: array
+                  minItems: 3
+                  maxItems: 8
+                  items:
+                    type: object
+                    required: [text, startSec]
+                    properties:
+                      text:
+                        type: string
+                      startSec:
+                        type: number
+                        minimum: 0
+      responses:
+        '200':
+          description: 已儲存編輯後的重點
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+        '422':
+          description: 點數或時間點無法驗證
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/courses/{courseId}/question-dashboard/students:
+    get:
+      tags: [Courses]
+      summary: 課程提問學生清單
+      description: 僅授課教師或管理員。列出學生與提問次數，可用 sort=count|name 與 order=asc|desc 排序。
+      operationId: listQuestionDashboardStudents
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [count, name]
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+      responses:
+        '200':
+          description: 學生與提問次數
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/CourseNotFoundError'
+  /api/v1/courses/{courseId}/question-dashboard/students/{studentId}/questions:
+    get:
+      tags: [Courses]
+      summary: 某位學生在這門課的提問
+      description: 僅授課教師或管理員。
+      operationId: listQuestionDashboardStudentQuestions
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - name: studentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 提問內容
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          description: 課程或學生不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/courses/{courseId}/videos/{videoId}/question-heatmap:
+    get:
+      tags: [Videos]
+      summary: 影片提問時間熱度
+      description: |
+        僅授課教師或管理員。只統計已回答、且時間點屬於這支影片的提問。
+        查無依據（no_match）沒有可對上的時間，不計入。
+      operationId: getQuestionHeatmap
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: 時間軸分桶與次數
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/VideoNotFoundError'
+  /api/v1/courses/{courseId}/answer-ratings:
+    get:
+      tags: [QA]
+      summary: 這門課被評為沒幫助的問答
+      description: 僅授課教師或管理員。資料來自學生對問答紀錄的評價，重複按會更新同一筆。
+      operationId: listUnhelpfulAnswerRatings
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - name: rating
+          in: query
+          schema:
+            type: string
+            enum: [not_helpful]
+      responses:
+        '200':
+          description: 沒幫助的問答
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CourseManageDeniedError'
+        '404':
+          $ref: '#/components/responses/CourseNotFoundError'
+  /api/v1/questions/{questionId}/rating:
+    post:
+      tags: [QA]
+      summary: 評價一則 AI 回答
+      description: 只能由提出該問的學生評價。同一人再按一次會更新原本的評價，不另建一筆。rating 為 helpful 或 not_helpful。
+      operationId: rateAnswer
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: string
+                  enum: [helpful, not_helpful]
+      responses:
+        '200':
+          description: 已儲存評價
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessBase'
+        '400':
+          description: 評價值不正確
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: 不是這則問答的提問者
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 找不到問答紀錄
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/courses/{courseId}/faqs:
     get:
       tags:

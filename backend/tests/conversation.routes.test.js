@@ -290,7 +290,7 @@ describe('conversation streaming', () => {
     function normalize(value) {
       if (Array.isArray(value)) return value.map(normalize);
       if (!value || typeof value !== 'object') return value;
-      return Object.fromEntries(Object.entries(value).filter(([key]) => !['id', 'conversationId', 'replyToMessageId', 'createdAt', 'updatedAt', 'latency', 'conversationLatency'].includes(key) && !/LatencyMs$/.test(key)).map(([key, item]) => [key, normalize(item)]));
+      return Object.fromEntries(Object.entries(value).filter(([key]) => !['id', 'conversationId', 'replyToMessageId', 'questionId', 'createdAt', 'updatedAt', 'latency', 'conversationLatency'].includes(key) && !/LatencyMs$/.test(key)).map(([key, item]) => [key, normalize(item)]));
     }
     assert.deepEqual(normalize(stream.events.at(-1).data), normalize(legacy.body));
   });

@@ -142,6 +142,8 @@ module.exports = {
   avatarUploadDir,
   qaQueryEmbeddingProvider: process.env.QA_QUERY_EMBEDDING_PROVIDER || 'mock',
   qaAnswerProvider: process.env.QA_ANSWER_PROVIDER || 'gemini',
+  // gemini 會呼叫模型；mock 只依逐字稿組重點，供本機與測試使用。讀取發生在每次產生時。
+  summaryProvider: process.env.SUMMARY_PROVIDER || 'gemini',
   qaVectorSearchMode: process.env.QA_VECTOR_SEARCH_MODE || 'memory',
   qaAtlasVectorIndexName: process.env.QA_ATLAS_VECTOR_INDEX_NAME || '',
   qaAtlasFilterMode: process.env.QA_ATLAS_FILTER_MODE || 'bridge_course_or_video',

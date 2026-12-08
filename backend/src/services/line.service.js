@@ -13,6 +13,7 @@ const { askQuestion, QA_TEMPORARY_FAILURE_MESSAGE } = require('./qa.service');
 const { contextualizeQuestion } = require('./contextualQuestion.service');
 const { recordUsage } = require('./usageLog.service');
 const { recordQuestion } = require('./questionRecording.service');
+const { rateAnswer } = require('./answerRating.service');
 const {
   QUESTION_STATUSES,
   QUESTION_SOURCES,
@@ -316,7 +317,38 @@ function buildAnswerFlexMessage({ qaResult, courseTitle }) {
           ...(citationRows.length ? [{ type: 'separator' }, ...citationRows] : []),
         ],
       },
+      ...(buildRatingFooter(qaResult.questionId) ? { footer: buildRatingFooter(qaResult.questionId) } : {}),
     },
+  };
+}
+
+function buildRatingButton(questionId, label, rating) {
+  return {
+    type: 'button',
+    style: rating === 'helpful' ? 'primary' : 'secondary',
+    ...(rating === 'helpful' ? { color: '#2B4A9B' } : {}),
+    height: 'sm',
+    flex: 1,
+    action: {
+      type: 'postback',
+      label,
+      data: `action=rate_answer&questionId=${questionId}&rating=${rating}`,
+      displayText: label,
+    },
+  };
+}
+
+function buildRatingFooter(questionId) {
+  if (!/^[a-f0-9]{24}$/i.test(String(questionId || ''))) return null;
+  const id = String(questionId);
+  return {
+    type: 'box',
+    layout: 'horizontal',
+    spacing: 'sm',
+    contents: [
+      buildRatingButton(id, '有幫助', 'helpful'),
+      buildRatingButton(id, '沒幫助', 'not_helpful'),
+    ],
   };
 }
 
@@ -1545,6 +1577,41 @@ const LINE_MENU_TEXT_COMMANDS = new Map([
   ['使用說明', 'help'],
 ]);
 
+async function handleRateAnswer(lineUserId, params, replyToken) {
+  const user = await User.findOne({ lineUserId });
+  if (!user) {
+    const replyResult = await deliverMessage({
+      replyToken,
+      lineUserId,
+      messages: [buildBindPromptMessage('請先連結 FocusFlow 帳號，連結後就能評價回答。')],
+    });
+    return attachReplyMetadata({ type: 'rate_answer', handled: false, reason: 'user_not_bound' }, replyResult);
+  }
+
+  let text;
+  try {
+    const result = await rateAnswer({
+      user: { id: String(user._id), role: user.role },
+      questionId: params.get('questionId'),
+      rating: params.get('rating'),
+    });
+    const label = result.rating === 'not_helpful' ? '沒幫助' : '有幫助';
+    text = result.updated ? `已把這則回答更新為「${label}」。` : `已記下這則回答「${label}」。`;
+  } catch (error) {
+    if (error?.code === 'ANSWER_RATING_INVALID') text = '請用有幫助或沒幫助。';
+    else if (error?.code === 'ANSWER_RATING_FORBIDDEN') text = '只能評價自己的提問。';
+    else if (error?.code === 'QUESTION_NOT_FOUND' || error?.code === 'INVALID_ID') text = '找不到這則問答。';
+    else text = '暫時無法記下評價，請稍後再試。';
+  }
+
+  const replyResult = await deliverMessage({
+    replyToken,
+    lineUserId,
+    messages: [buildTextMessage(text)],
+  });
+  return attachReplyMetadata({ type: 'rate_answer', handled: true }, replyResult);
+}
+
 function handleMenuAction(action, lineUserId, replyToken) {
   if (action === 'switch_course') return handleSwitchCourse(lineUserId, replyToken);
   if (action === 'today_quota') return handleTodayQuota(lineUserId, replyToken);
@@ -1638,6 +1705,10 @@ async function processWebhookEvent(event) {
 
     if (action === 'select_course') {
       return handleSelectCourse(lineUserId, params.get('courseId'), replyToken);
+    }
+
+    if (action === 'rate_answer') {
+      return handleRateAnswer(lineUserId, params, replyToken);
     }
 
     // 圖文選單按鈕（action=switch_course／today_quota／help）
