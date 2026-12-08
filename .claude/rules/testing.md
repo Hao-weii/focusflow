@@ -22,6 +22,8 @@ cd backend && npm test
 cd backend && node --test --experimental-test-isolation=none --test-concurrency=1 tests/<file>.test.js
 ```
 
+`npm test` 會先跑 `pretest`（`scripts/ensureShortRenderDeps.js`）。後端會直接載入 `short_render/src/plan`，Node 從該檔往上找依賴，不會使用 `backend/node_modules`。依賴已與 `short_render` 的鎖定檔一致時這一步立即結束；否則在 `short_render` 執行 `npm ci --omit=dev --ignore-scripts`。直接用 `node --test` 跑單一檔不會觸發安裝，需已裝過依賴。
+
 ---
 
 ## 檔案命名與位置

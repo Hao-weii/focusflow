@@ -2,6 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const AppError = require('../utils/appError');
 const { sendSuccess, buildSuccessResponse } = require('../utils/apiResponse');
 const service = require('../services/conversation.service');
+const { QA_TEMPORARY_FAILURE_MESSAGE } = require('../services/qa.service');
 
 const createConversation = asyncHandler(async (req, res) => {
   const courseId = String(req.body.courseId || '').trim();
@@ -52,7 +53,11 @@ const streamMessage = asyncHandler(async (req, res) => {
     if (!res.writableEnded && !res.destroyed) res.end();
   } catch (error) {
     if (!res.headersSent) throw error;
-    write('error', { message: 'Request failed.', code: 'INTERNAL_SERVER_ERROR' });
+    const providerFailure = error?.code === 'QA_PROVIDER_UNAVAILABLE';
+    write('error', {
+      message: providerFailure ? QA_TEMPORARY_FAILURE_MESSAGE : 'Request failed.',
+      code: providerFailure ? 'QA_PROVIDER_UNAVAILABLE' : 'INTERNAL_SERVER_ERROR',
+    });
     if (!res.writableEnded && !res.destroyed) res.end();
   } finally {
     clearInterval(timer);

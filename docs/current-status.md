@@ -10,6 +10,16 @@
 
 `SUMMARY_PROVIDER=mock` 不呼叫 Gemini，只依逐字稿組重點。未對 Atlas、正式站或真實 Gemini 執行。
 
+## 2026-12-06 問答逾時與學生友善錯誤（dev，未部署）
+
+學生從網頁或 LINE 提問時，Gemini 產生回答或 query embedding 若卡住、連不上或上游失敗，會在時限內結束，並看到「系統暫時忙碌，請稍後再試一次。」不會一直轉圈，也不會看到上游原文或堆疊。
+
+- 單次嘗試逾時：embedding 10 秒（`QA_EMBEDDING_TIMEOUT_MS`）、回答 30 秒（`QA_ANSWER_TIMEOUT_MS`）。這兩支 API 各回一份 JSON，不是 token 串流，所以逾時是該次 HTTP 呼叫從送出到讀完本文的總時間。暫時性錯誤會重試：回答再 1 次、embedding 再 2 次，每次重新計時。呼叫端若有 AbortSignal，會與逾時合併。
+- 網頁 `POST /api/v1/qa/ask` 回 `503` `QA_PROVIDER_UNAVAILABLE`。對話串流的 `done` 事件把同一句話放進失敗的助理訊息。LINE 先用 reply；reply token 缺失、已用過、過期或 reply 失敗時，改用 push 把同一句話送給該學生。
+- 正常回答仍附影片時間。查無依據（「目前資料庫片段不足以回答這個問題。」）的行為不變。
+
+驗證：在 `short_render/` 執行 `npm ci` 後，`backend/` 的 `npm test` 為 2190 項：2189 通過、0 失敗、1 略過。`npm run docs:lint` 通過。沒有呼叫真實 Gemini 或 LINE。
+
 ## 2026-11-25 前端串接既有 API：短片下架、管理頁改版與管理端維運（推上 main，由 deploy workflow 部署）
 
 只改前端，沿用既有後端 API：

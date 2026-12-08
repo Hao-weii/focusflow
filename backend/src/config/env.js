@@ -269,9 +269,13 @@ module.exports = {
   recutFfprobe: process.env.RECUT_FFPROBE || 'ffprobe',
   recutPython: process.env.RECUT_PYTHON || path.resolve(projectRoot, '../STT_Whisper/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
   recutAsrModel: process.env.RECUT_ASR_MODEL || 'small',
-  // 外部模型 API 的逾時；逾時或暫時性錯誤（429、5xx、連線失敗）會重試，產生回答 1 次、embedding 2 次。
-  qaAnswerTimeoutMs: parsePositiveInteger(process.env.QA_ANSWER_TIMEOUT_MS, 20000, 'QA_ANSWER_TIMEOUT_MS'),
-  qaEmbeddingTimeoutMs: parsePositiveInteger(process.env.QA_EMBEDDING_TIMEOUT_MS, 8000, 'QA_EMBEDDING_TIMEOUT_MS'),
+  // 問答呼叫 Gemini（與同路徑的 OpenAI）的單次嘗試上限，含讀完整個回應本文。
+  // 這兩支 API 都回一份 JSON，不是 token 串流，所以逾時是這一次 HTTP 呼叫的總時間，
+  // 不是第一個片段到達的時間，也不是片段之間的空檔。
+  // 逾時或暫時性錯誤（429、5xx、連線失敗）會重試：產生回答再 1 次、embedding 再 2 次，每次重新計時。
+  // 呼叫端若傳入 AbortSignal，會用 AbortSignal.any 與這個逾時合併，不會被蓋掉。
+  qaAnswerTimeoutMs: parsePositiveInteger(process.env.QA_ANSWER_TIMEOUT_MS, 30000, 'QA_ANSWER_TIMEOUT_MS'),
+  qaEmbeddingTimeoutMs: parsePositiveInteger(process.env.QA_EMBEDDING_TIMEOUT_MS, 10000, 'QA_EMBEDDING_TIMEOUT_MS'),
   qaProviderRetryDelayMs: parseNonNegativeNumber(process.env.QA_PROVIDER_RETRY_DELAY_MS, 500),
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiEmbeddingModel: process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small',

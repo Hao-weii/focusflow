@@ -9,7 +9,7 @@ const LineBindToken = require('../models/lineBindToken.model');
 const AppError = require('../utils/appError');
 const { assertCanAsk, getDailyAskUsage } = require('./askLimits.service');
 const { ensureBoundRichMenu, unlinkRichMenu } = require('./lineRichMenu.service');
-const { askQuestion } = require('./qa.service');
+const { askQuestion, QA_TEMPORARY_FAILURE_MESSAGE } = require('./qa.service');
 const { contextualizeQuestion } = require('./contextualQuestion.service');
 const { recordUsage } = require('./usageLog.service');
 const { recordQuestion } = require('./questionRecording.service');
@@ -522,21 +522,28 @@ async function pushMessage(lineUserId, messages) {
   }
 }
 
-// 先用 reply 回覆；失敗（通常是 replyToken 過期）時改用 push 送給同一位使用者。
+// 先用 reply 回覆。replyToken 缺失、已用過或已過期時 Reply API 不能再用，
+// 改用 push 把同一則訊息送給這位使用者，避免學生什麼都收不到。
+// push 會計入 LINE 官方帳號的每月訊息則數。沒有 channel access token 時無法 push。
 async function deliverMessage({ replyToken, lineUserId, messages }) {
+  const canPush = Boolean(lineUserId) && Boolean(env.lineChannelAccessToken);
   try {
-    return await replyMessage(replyToken, messages);
+    const replyResult = await replyMessage(replyToken, messages);
+    if (!canPush || !replyResult.skipped || replyResult.reason !== LINE_REPLY_REASONS.REPLY_TOKEN_MISSING) {
+      return replyResult;
+    }
   } catch (replyError) {
-    if (!lineUserId || !env.lineChannelAccessToken) throw replyError;
+    if (!canPush) throw replyError;
     if (env.nodeEnv !== 'test') {
       console.warn('[LINE] reply failed, falling back to push.', replyError.message);
     }
-    await pushMessage(lineUserId, messages);
-    return {
-      skipped: false,
-      reason: LINE_REPLY_REASONS.PUSH_FALLBACK,
-    };
   }
+
+  await pushMessage(lineUserId, messages);
+  return {
+    skipped: false,
+    reason: LINE_REPLY_REASONS.PUSH_FALLBACK,
+  };
 }
 
 // 顯示「對方輸入中」的讀取動畫，讓學生知道 AI 正在處理（最長 60 秒）。
@@ -1156,6 +1163,12 @@ function mapQaFailureReason(error) {
       return 'qa_atlas_not_ready';
     case 'ANSWER_PROVIDER_NOT_CONFIGURED':
       return 'answer_provider_not_configured';
+    case 'QA_PROVIDER_UNAVAILABLE':
+    case 'EMBEDDING_PROVIDER_ERROR':
+    case 'ANSWER_PROVIDER_ERROR':
+    case 'ANSWER_PROVIDER_INVALID_RESPONSE':
+    case 'ANSWER_PROVIDER_EMPTY_RESPONSE':
+      return 'qa_provider_unavailable';
     default:
       return 'qa_internal_error';
   }
@@ -1184,6 +1197,12 @@ function buildAskLimitMessage(error) {
 // 把 QA 錯誤轉成提示訊息；[MVP hard-fail] 是刻意保留的診斷資訊，降級修好前不要拿掉。
 function buildQaFailureMessage(error) {
   switch (error?.code) {
+    case 'QA_PROVIDER_UNAVAILABLE':
+    case 'EMBEDDING_PROVIDER_ERROR':
+    case 'ANSWER_PROVIDER_ERROR':
+    case 'ANSWER_PROVIDER_INVALID_RESPONSE':
+    case 'ANSWER_PROVIDER_EMPTY_RESPONSE':
+      return QA_TEMPORARY_FAILURE_MESSAGE;
     case 'QA_RUNTIME_MISCONFIGURED':
       return '[MVP hard-fail] QA runtime 設定錯誤，請先檢查 /health 與 .env。';
     case 'QA_ATLAS_NOT_READY':
