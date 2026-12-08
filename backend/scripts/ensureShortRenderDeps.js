@@ -80,13 +80,28 @@ function writeStamp(stamp) {
   fs.renameSync(temporary, stampPath);
 }
 
+// Node 22 起，Windows 上 spawnSync 不能直接執行 .cmd，會丟 EINVAL。
+// 由 npm 啟動時用 npm_execpath 交給目前的 node 執行；直接用 node 跑腳本時，
+// Windows 才改用 shell 執行 npm。
+function npmInvocation(args, { platform = process.platform, env = process.env, execPath = process.execPath } = {}) {
+  const npmCli = env.npm_execpath;
+  if (npmCli && /\.c?js$/i.test(npmCli)) {
+    return { command: execPath, args: [npmCli, ...args], options: {} };
+  }
+  if (platform === 'win32') {
+    return { command: 'npm', args, options: { shell: true } };
+  }
+  return { command: 'npm', args, options: {} };
+}
+
 function installFromLockfile() {
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   console.log('short_render 依賴尚未對齊鎖定檔，正在執行 npm ci');
-  const result = spawnSync(npm, ['ci', '--omit=dev', '--ignore-scripts'], {
+  const npm = npmInvocation(['ci', '--omit=dev', '--ignore-scripts']);
+  const result = spawnSync(npm.command, npm.args, {
     cwd: shortRenderRoot,
     stdio: 'inherit',
     env: process.env,
+    ...npm.options,
   });
   if (result.error) {
     console.error(result.error.message);
@@ -128,4 +143,6 @@ function main() {
   writeStamp(stamp);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { npmInvocation };
