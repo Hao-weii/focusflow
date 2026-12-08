@@ -3179,8 +3179,8 @@ paths:
         事件依序為：
         - `accepted`：`data` 為 `{userMessageId, assistantMessageId, userMessage, assistantMessage}`。
         - `stage`：`data` 為 `{stage: "searching"}` 或 `{stage: "writing"}`；FAQ 命中可略過步驟；`current_segment` 只送 `writing`。
-        - `done`：`data` 為一般 API 的完整成功 envelope `{success, message, data}`；回答失敗時 `data.failed` 為 true。
-        - `error`：標頭送出後發生非預期錯誤時，`data` 為 `{message, code}`，隨後結束。
+        - `done`：`data` 為一般 API 的完整成功 envelope `{success, message, data}`；回答失敗時 `data.failed` 為 true。Gemini 回答或 query embedding 逾時、上游錯誤時，`assistantMessage.content` 為「系統暫時忙碌，請稍後再試一次。」。
+        - `error`：標頭送出後發生非預期錯誤時，`data` 為 `{message, code}`，隨後結束。上述供應商失敗若在標頭送出後才拋出，`message` 同樣是那句繁體中文，`code` 為 `QA_PROVIDER_UNAVAILABLE`。
 
         開始前的權限、字數及額度錯誤回傳一般 HTTP JSON 錯誤。斷線後回答仍繼續並儲存。
       parameters:
@@ -3267,6 +3267,8 @@ paths:
         若答案生成器最終回覆無答案，即使 runtime 仍記錄 retrieval 曾 matched，`answerStatus` 仍為 `no_answer`，且 `citations[]` 與 `clip` 必須為空。
 
         這個端點不代表 Atlas retrieval 已 production-ready。Phase-1 目前可能仍使用 memory-mode retrieval、mock embeddings、bridge-only scope，或 answer-generation fallback。
+
+        Gemini 產生回答與 query embedding 各有單次嘗試逾時（預設回答 30 秒、embedding 10 秒，`QA_ANSWER_TIMEOUT_MS`、`QA_EMBEDDING_TIMEOUT_MS`）。兩支 API 都回一份 JSON，逾時是該次 HTTP 呼叫含讀完本文的總時間。逾時或上游錯誤回 `503` `QA_PROVIDER_UNAVAILABLE`，`message` 為「系統暫時忙碌，請稍後再試一次。」，不含上游原文。
       operationId: askQuestion
       requestBody:
         required: true
@@ -3357,7 +3359,7 @@ paths:
         '500':
           $ref: '#/components/responses/QaRuntimeMisconfiguredError'
         '503':
-          $ref: '#/components/responses/QaAtlasNotReadyError'
+          $ref: '#/components/responses/QaAskUnavailableError'
   /api/v1/qa/extended-resources:
     post:
       tags:
@@ -7782,13 +7784,28 @@ components:
                   code: QA_RUNTIME_MISCONFIGURED
                   details:
                     readiness: hard_fail
-    QaAtlasNotReadyError:
-      description: "`atlas` vector-search mode 已配置，但仍未達到 Phase-1 可執行條件。"
+    QaAskUnavailableError:
+      description: |
+        `/api/v1/qa/ask` 的 503。`atlas` 向量搜尋尚未 ready（`QA_ATLAS_NOT_READY`），
+        或 Gemini 回答／query embedding 逾時、連線失敗、上游錯誤（`QA_PROVIDER_UNAVAILABLE`）。
+        後者的 `message` 固定是「系統暫時忙碌，請稍後再試一次。」，不包含上游原文或堆疊。
+        非 production 會附上 `stage`、`cause`、`timedOut`；production 不回這些細節。
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
           examples:
+            qaProviderUnavailable:
+              summary: 回答或 embedding 逾時、上游錯誤
+              value:
+                success: false
+                message: 系統暫時忙碌，請稍後再試一次。
+                error:
+                  code: QA_PROVIDER_UNAVAILABLE
+                  details:
+                    stage: answer
+                    cause: ANSWER_PROVIDER_ERROR
+                    timedOut: true
             qaAtlasNotReady:
               summary: Atlas mode 尚未 ready
               description: backend 偵測到 `atlas` mode 已被啟用，但目前不符合 Phase-1 可用條件，因此拒絕執行。

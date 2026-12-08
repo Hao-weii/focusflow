@@ -1271,12 +1271,47 @@ async function preflightCurrentSegment({ user, courseId, videoId, positionSec })
   return { course, scopedVideos, matches: enrichMatchesWithVideoMetadata(matches, scopedVideos), videoId: authorizedId, positionSec };
 }
 
-async function answerCurrentSegment({ user, question, source, conversationId, currentSegment, onStage }) {
+const QA_TEMPORARY_FAILURE_MESSAGE = '系統暫時忙碌，請稍後再試一次。';
+const QA_PROVIDER_FAILURE_CODES = new Set([
+  'EMBEDDING_PROVIDER_ERROR',
+  'ANSWER_PROVIDER_ERROR',
+  'ANSWER_PROVIDER_INVALID_RESPONSE',
+  'ANSWER_PROVIDER_EMPTY_RESPONSE',
+]);
+
+function studentProviderError(error) {
+  const code = error?.code || '';
+  return new AppError(QA_TEMPORARY_FAILURE_MESSAGE, 503, 'QA_PROVIDER_UNAVAILABLE', {
+    stage: code.startsWith('EMBEDDING') ? 'embedding' : 'answer',
+    cause: code || error?.name || 'UPSTREAM_ERROR',
+    timedOut: error?.details?.timedOut === true || error?.name === 'TimeoutError',
+  });
+}
+
+function rethrowProviderFailure(error) {
+  if (error?.name === 'AbortError' || error?.code === 'QA_PROVIDER_UNAVAILABLE') throw error;
+  if (QA_PROVIDER_FAILURE_CODES.has(error?.code) || error?.name === 'TimeoutError') {
+    throw studentProviderError(error);
+  }
+  throw error;
+}
+
+function throwIfAnswerProviderFailed(answerResult) {
+  const fallback = answerResult?.fallback;
+  if (fallback?.stage === 'answer' && QA_PROVIDER_FAILURE_CODES.has(fallback.code)) {
+    throw studentProviderError({
+      code: fallback.code,
+      details: { timedOut: fallback.timedOut === true },
+    });
+  }
+}
+
+async function answerCurrentSegment({ user, question, source, conversationId, currentSegment, onStage, signal }) {
   const { course, scopedVideos, matches, videoId, positionSec } = currentSegment;
   const runtimeSnapshot = assertCurrentSegmentRuntimeConfiguration();
   const costControl = await assertQaQuotaAvailable({ userId: user.id });
   if (onStage) onStage('writing');
-  const answerResult = await generateAnswer(question, matches, null, { disableFallback: true });
+  const answerResult = await generateAnswer(question, matches, null, { disableFallback: true, signal });
   const runtime = buildQaRuntime({ runtimeSnapshot, courseSummary: buildCourseBridgeSummary(course, scopedVideos),
     searchableSegmentCount: matches.length, matchStatus: 'matched',
     searchDiagnostics: { searchBackendUsed: 'current_segment', scoringMode: 'position', fallbacks: [] }, answerResult });
@@ -1292,11 +1327,12 @@ async function answerCurrentSegment({ user, question, source, conversationId, cu
     clip: null, runtime, scopedVideos, courseId: course._id });
 }
 
-async function askQuestion({
+async function runAskQuestion({
   user, courseId, question, retrievalQuestion = null, source = 'api',
   conversationHistory = null, conversationId = null, contextualization = null, onStage = null, currentSegment = null,
+  signal,
 }) {
-  if (currentSegment) return answerCurrentSegment({ user, question, source, conversationId, currentSegment, onStage });
+  if (currentSegment) return answerCurrentSegment({ user, question, source, conversationId, currentSegment, onStage, signal });
   const t0 = process.hrtime.bigint();
   const totalStartedAt = Date.now();
   const stageLatency = {};
@@ -1426,7 +1462,7 @@ async function askQuestion({
   scopedSegmentsPromise.catch(() => {});
 
   const embeddingStartedAt = Date.now();
-  const queryVector = await embedQuery(standaloneQuestion);
+  const queryVector = await embedQuery(standaloneQuestion, { signal });
   stageLatency.embeddingLatencyMs = Date.now() - embeddingStartedAt;
   tMark = qaTimingMark('embed', tMark);
 
@@ -1799,7 +1835,8 @@ async function askQuestion({
   // Citation/clip 必須以答案實際採用的 evidence 為準，不能再固定取 retrieval Top1。
   const generationStartedAt = Date.now();
   if (onStage) onStage('writing');
-  const answerResult = await generateAnswer(trimmedQuestion, matches, conversationHistory);
+  const answerResult = await generateAnswer(trimmedQuestion, matches, conversationHistory, { signal });
+  throwIfAnswerProviderFailed(answerResult);
   stageLatency.generationLatencyMs = Date.now() - generationStartedAt;
   const noAnswerReply = isNoAnswerReply(answerResult.text);
   const supportingMatches = noAnswerReply
@@ -2096,6 +2133,14 @@ async function recordFailedAsk({ user, courseId, question, source = 'api', error
 }
 
 // 網頁 QA 入口：先檢查字數與每日次數，系統端失敗時留下失敗紀錄再拋出。
+async function askQuestion(params) {
+  try {
+    return await runAskQuestion(params);
+  } catch (error) {
+    rethrowProviderFailure(error);
+  }
+}
+
 async function askQuestionFromApi(params) {
   await assertCanAsk({ user: params.user, question: params.question });
   try {
@@ -2106,6 +2151,7 @@ async function askQuestionFromApi(params) {
       courseId: params.courseId,
       question: String(params.question || '').trim(),
       source: params.source || 'api',
+      answer: error?.code === 'QA_PROVIDER_UNAVAILABLE' ? QA_TEMPORARY_FAILURE_MESSAGE : '',
       error,
     });
     throw error;
@@ -2113,6 +2159,7 @@ async function askQuestionFromApi(params) {
 }
 
 module.exports = {
+  QA_TEMPORARY_FAILURE_MESSAGE,
   preflightCurrentSegment, askQuestion,
   askQuestionFromApi,
   recordFailedAsk,

@@ -184,18 +184,21 @@ function buildPrompt(question, matches) {
   ].join('\n');
 }
 
-async function generateAnswerWithOpenAI(question, matches, conversationHistory = null) {
+async function generateAnswerWithOpenAI(question, matches, conversationHistory = null, { signal } = {}) {
   if (!env.openaiApiKey) {
     throw new AppError('OPENAI_API_KEY is required for OpenAI answers.', 500, 'ANSWER_PROVIDER_NOT_CONFIGURED');
   }
 
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${env.openaiApiKey}`,
-    },
-    body: JSON.stringify({
+  let response;
+  try {
+    response = await fetchWithRetry('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.openaiApiKey}`,
+      },
+      signal,
+      body: JSON.stringify({
       model: env.openaiChatModel,
       messages: [
         {
@@ -211,8 +214,14 @@ async function generateAnswerWithOpenAI(question, matches, conversationHistory =
           content: buildPrompt(question, matches),
         },
       ],
-    }),
-  });
+      }),
+    }, { timeoutMs: env.qaAnswerTimeoutMs, retries: 0 });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new AppError('Failed to generate answer.', 502, 'ANSWER_PROVIDER_ERROR', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
 
   if (!response.ok) {
     const payload = await response.text();
@@ -262,7 +271,7 @@ function logGeminiFailure(error) {
   });
 }
 
-async function generateAnswerWithGemini(question, matches, conversationHistory = null) {
+async function generateAnswerWithGemini(question, matches, conversationHistory = null, { signal } = {}) {
   const key = env.geminiApiKey;
   if (!key) {
     throw new AppError('GEMINI_API_KEY is required for Gemini answers.', 500, 'ANSWER_PROVIDER_NOT_CONFIGURED');
@@ -283,7 +292,8 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
     },
   ];
 
-  // 曾有一次等了 227 秒才失敗：設逾時，逾時與暫時性錯誤重試 1 次，仍失敗才改用範本回答。
+  // 曾有一次等了 227 秒才失敗：設逾時（含讀完回應本文），逾時與暫時性錯誤重試 1 次。
+  // 這裡仍可降級成範本；學生問答入口會把逾時與上游錯誤改成「系統暫時忙碌，請稍後再試一次。」
   let response;
   try {
     response = await fetchWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`, {
@@ -337,8 +347,10 @@ async function generateAnswerWithGemini(question, matches, conversationHistory =
           candidateCount: 1,
         },
       }),
+      signal,
     }, { timeoutMs: env.qaAnswerTimeoutMs, retries: 1, retryDelayMs: env.qaProviderRetryDelayMs });
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     throw new AppError('Failed to reach the Gemini answer provider.', 502, 'ANSWER_PROVIDER_ERROR', {
       timedOut: error?.name === 'TimeoutError',
     });
@@ -385,7 +397,18 @@ function isStructuredAnswerError(error) {
     && ['ANSWER_PROVIDER_INVALID_RESPONSE', 'ANSWER_PROVIDER_EMPTY_RESPONSE'].includes(error.code);
 }
 
-async function generateAnswer(question, matches, conversationHistory = null, { disableFallback = false } = {}) {
+function answerFallback(from, error, message) {
+  return {
+    stage: 'answer',
+    from,
+    to: 'template',
+    code: error.code || 'ANSWER_PROVIDER_ERROR',
+    timedOut: error?.details?.timedOut === true,
+    message,
+  };
+}
+
+async function generateAnswer(question, matches, conversationHistory = null, { disableFallback = false, signal } = {}) {
   if (!matches.length) {
     return buildTemplateAnswerResult(question, matches);
   }
@@ -396,49 +419,47 @@ async function generateAnswer(question, matches, conversationHistory = null, { d
 
   if (env.qaAnswerProvider === 'openai') {
     try {
-      const answer = await generateAnswerWithOpenAI(question, matches, conversationHistory);
+      const answer = await generateAnswerWithOpenAI(question, matches, conversationHistory, { signal });
       return buildAnswerResult({
         ...answer,
         provider: 'openai',
       });
     } catch (error) {
+      if (error?.name === 'AbortError') throw error;
       if (disableFallback || !isStructuredAnswerError(error)) {
         throw error;
       }
 
       // 結構不合法時只引用既有第一筆 evidence 的 template 回答；
       // 不把全部 retrieval matches 自動升格成成功回答的 citation。
-      return buildTemplateAnswerResult(question, matches, {
-        stage: 'answer',
-        from: 'openai',
-        to: 'template',
-        code: error.code,
-        message: 'OpenAI returned invalid structured evidence, so the backend used the template answer fallback.',
-      });
+      return buildTemplateAnswerResult(question, matches, answerFallback(
+        'openai',
+        error,
+        'OpenAI returned invalid structured evidence, so the backend used the template answer fallback.',
+      ));
     }
   }
 
   if (env.qaAnswerProvider === 'gemini') {
     try {
-      const answer = await generateAnswerWithGemini(question, matches, conversationHistory);
+      const answer = await generateAnswerWithGemini(question, matches, conversationHistory, { signal });
       return buildAnswerResult({
         ...answer,
         provider: 'gemini',
       });
     } catch (error) {
+      if (error?.name === 'AbortError') throw error;
       if (disableFallback || (error instanceof AppError && error.code === 'ANSWER_PROVIDER_NOT_CONFIGURED')) {
         throw error;
       }
 
       logGeminiFailure(error);
 
-      return buildTemplateAnswerResult(question, matches, {
-          stage: 'answer',
-          from: 'gemini',
-          to: 'template',
-          code: error.code || 'ANSWER_PROVIDER_ERROR',
-          message: 'Gemini answer generation failed, so the backend used the template answer fallback.',
-      });
+      return buildTemplateAnswerResult(question, matches, answerFallback(
+        'gemini',
+        error,
+        'Gemini answer generation failed, so the backend used the template answer fallback.',
+      ));
     }
   }
 

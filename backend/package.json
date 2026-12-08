@@ -36,6 +36,7 @@
     "snapshot:student-pilot": "node src/scripts/printStudentPilotFlagSnapshot.js",
     "report:pilot-usage": "node src/scripts/pilotUsageReport.js",
     "docs:lint": "redocly lint docs/openapi.yaml",
+    "pretest": "node scripts/ensureShortRenderDeps.js",
     "youtube:release-waiting": "node src/scripts/releaseWaitingYouTubeUploads.js",
     "test:youtube-q-mongo": "node --test integration/youtube-readiness.mongo.js integration/upload-storage.mongo.js integration/youtube-q-full-lifecycle.mongo.js",
     "test:auth-mongo": "node --test integration/auth.mongo.js",

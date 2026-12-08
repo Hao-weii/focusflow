@@ -4,6 +4,7 @@ const VideoSummary = require('../models/videoSummary.model');
 const AppError = require('../utils/appError');
 const { assertObjectId } = require('../utils/objectId');
 const env = require('../config/env');
+const { fetchWithRetry } = require('../utils/providerRequest');
 const {
   getCourseByIdOrThrow,
   assertCanAccessCourse,
@@ -133,22 +134,38 @@ async function callGemini(prompt) {
   if (!key) {
     throw new AppError('GEMINI_API_KEY is required for summary generation.', 500, 'SUMMARY_PROVIDER_NOT_CONFIGURED');
   }
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: '你是課程影片助教。只根據提供的逐字稿整理繁體中文重點，並標上逐字稿裡的時間。' }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  );
+  // 逾時含讀完回應本文；逾時或連不上算一次產生失敗，由外層的重試次數決定要不要再試。
+  let response;
+  try {
+    response = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: '你是課程影片助教。只根據提供的逐字稿整理繁體中文重點，並標上逐字稿裡的時間。' }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      },
+      { timeoutMs: env.qaAnswerTimeoutMs, retries: 0 },
+    );
+  } catch (error) {
+    throw new AppError('Summary provider failed.', 502, 'SUMMARY_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
   if (!response.ok) {
     throw new AppError('Summary provider failed.', 502, 'SUMMARY_GENERATION_FAILED');
   }
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new AppError('Summary provider failed.', 502, 'SUMMARY_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
   const parts = payload?.candidates?.[0]?.content?.parts;
   return Array.isArray(parts) ? parts.map((part) => part?.text || '').join('').trim() : '';
 }
