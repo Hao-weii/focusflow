@@ -6,6 +6,7 @@ const QuizAttempt = require('../models/quizAttempt.model');
 const AppError = require('../utils/appError');
 const { assertObjectId } = require('../utils/objectId');
 const env = require('../config/env');
+const { fetchWithRetry } = require('../utils/providerRequest');
 const {
   getCourseByIdOrThrow,
   assertCanAccessCourse,
@@ -131,22 +132,38 @@ async function callGemini(prompt) {
   if (!key) {
     throw new AppError('GEMINI_API_KEY is required for quiz generation.', 500, 'QUIZ_PROVIDER_NOT_CONFIGURED');
   }
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: '你是課程影片助教。只根據提供的逐字稿出繁體中文選擇題，並標上逐字稿裡的時間。' }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  );
+  // 逾時含讀完回應本文；逾時或連不上算一次產生失敗，由外層的重試次數決定要不要再試。
+  let response;
+  try {
+    response = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: '你是課程影片助教。只根據提供的逐字稿出繁體中文選擇題，並標上逐字稿裡的時間。' }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      },
+      { timeoutMs: env.qaAnswerTimeoutMs, retries: 0 },
+    );
+  } catch (error) {
+    throw new AppError('Quiz provider failed.', 502, 'QUIZ_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
   if (!response.ok) {
     throw new AppError('Quiz provider failed.', 502, 'QUIZ_GENERATION_FAILED');
   }
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new AppError('Quiz provider failed.', 502, 'QUIZ_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
   const parts = payload?.candidates?.[0]?.content?.parts;
   return Array.isArray(parts) ? parts.map((part) => part?.text || '').join('').trim() : '';
 }
@@ -493,7 +510,9 @@ async function submitQuizAttempt({ user, courseId, videoId, itemId, chosenIndex 
   };
 }
 
-async function listPublishedQuizLinks(videoKeys) {
+// courseId 有值時只找這門課的測驗：同一支 YouTube 影片放在別門課時，
+// 不要給學生點不進去的連結。
+async function listPublishedQuizLinks(videoKeys, { courseId = null } = {}) {
   const keys = [...new Set((videoKeys || [])
     .filter((value) => value != null && String(value) !== '')
     .map((value) => String(value?._id || value)))];
@@ -506,7 +525,9 @@ async function listPublishedQuizLinks(videoKeys) {
     ],
   })) || [];
   const candidateIds = [...new Set([...keys, ...videos.map((video) => video._id)])];
-  const quizzes = toPlain(await Quiz.find({ status: 'published', videoId: { $in: candidateIds } })) || [];
+  const quizFilter = { status: 'published', videoId: { $in: candidateIds } };
+  if (courseId) quizFilter.courseId = courseId?._id || courseId;
+  const quizzes = toPlain(await Quiz.find(quizFilter)) || [];
   const titleById = new Map(videos.map((video) => [idOf(video._id), video.title || '課程影片']));
   return quizzes.map((quiz) => ({
     videoId: idOf(quiz.videoId),

@@ -14,7 +14,7 @@ const {
   store,
 } = require('./helpers/backendTestHarness');
 const { groundQuizItems } = require('../src/services/quizGrounding.service');
-const { generateVideoQuiz } = require('../src/services/quiz.service');
+const { generateVideoQuiz, listPublishedQuizLinks } = require('../src/services/quiz.service');
 const { aggregateQuestionHeatmap } = require('../src/services/questionHeatmap.service');
 const { buildQuizOfferMessage, quizOfferTextLines } = require('../src/services/line.service');
 const { QUESTION_STATUSES } = require('../src/constants/enums');
@@ -157,6 +157,71 @@ describe('filler options are regenerated', () => {
     assert.equal(quiz.status, 'draft');
     assert.deepEqual(quiz.items.map((entry) => entry.question), ['JWT 用來做什麼？']);
     assert.equal(quiz.items[0].options.includes('以上皆非'), false);
+  });
+});
+
+describe('quiz generation timeout and LINE quiz links', () => {
+  it('a hanging Gemini quiz call times out into the failed state instead of spinning forever', async () => {
+    resetStore();
+    const originalFetch = global.fetch;
+    const originalProvider = process.env.QUIZ_PROVIDER;
+    const originalKey = env.geminiEnvironmentApiKey;
+    const originalTimeout = env.qaAnswerTimeoutMs;
+    let geminiCalls = 0;
+    process.env.QUIZ_PROVIDER = 'gemini';
+    env.geminiApiKey = 'wave1b-test-key';
+    env.qaAnswerTimeoutMs = 30;
+    global.fetch = async (url, options = {}) => {
+      if (!String(url).includes('generativelanguage.googleapis.com')) return originalFetch(url, options);
+      geminiCalls += 1;
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+      });
+    };
+    try {
+      const startedAt = Date.now();
+      const quiz = await generateVideoQuiz({
+        user: { id: ids.teacher, role: 'teacher' },
+        courseId: ids.publishedCourse,
+        videoId: ids.publishedVideo,
+      });
+      assert.equal(quiz.status, 'failed');
+      assert.deepEqual(quiz.items, []);
+      assert.equal(geminiCalls, 2);
+      assert.ok(Date.now() - startedAt < 5000);
+    } finally {
+      global.fetch = originalFetch;
+      if (originalProvider === undefined) delete process.env.QUIZ_PROVIDER;
+      else process.env.QUIZ_PROVIDER = originalProvider;
+      env.geminiApiKey = originalKey;
+      env.qaAnswerTimeoutMs = originalTimeout;
+    }
+  });
+
+  it('only links quizzes from the asking course when the same video is in another course', async () => {
+    resetStore();
+    const otherVideoId = newObjectId();
+    store.videos.push({
+      _id: otherVideoId,
+      courseId: ids.teacherCourse,
+      status: 'active',
+      title: '別門課的同一支影片',
+      video_id: ids.publishedVideoExternal,
+    });
+    store.quizzes.push({
+      _id: newObjectId(),
+      videoId: otherVideoId,
+      courseId: ids.teacherCourse,
+      status: 'published',
+      publishedAt: new Date(),
+    });
+
+    const unscoped = await listPublishedQuizLinks([ids.publishedVideoExternal]);
+    assert.equal(unscoped.length, 1);
+    assert.equal(unscoped[0].courseId, ids.teacherCourse);
+
+    const scoped = await listPublishedQuizLinks([ids.publishedVideoExternal], { courseId: ids.publishedCourse });
+    assert.deepEqual(scoped, []);
   });
 });
 

@@ -1445,7 +1445,7 @@ async function handleQuestion(lineUserId, text, replyToken) {
   // 已發布的選擇題不在 LINE 作答，只附上網站連結。查詢失敗時仍送出原本的回答。
   let quizLinks = [];
   try {
-    quizLinks = await listPublishedQuizLinks(citedVideoKeys(qaResult));
+    quizLinks = await listPublishedQuizLinks(citedVideoKeys(qaResult), { courseId: activeCourse._id });
   } catch (error) {
     if (env.nodeEnv !== 'test') console.warn('[LINE] quiz link lookup failed.', error?.code || error?.message);
   }
