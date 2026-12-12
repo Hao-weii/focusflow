@@ -3,3 +3,6 @@ docs/openapi.yaml:
   operation-4xx-response:
     # GET /health 不驗證身分、不讀參數，實作（routes/health.routes.js）沒有任何 4xx 回應。
     - '#/paths/~1health/get/responses'
+  operation-2xx-response:
+    # GET /api/v1/mcp 依 MCP Streamable HTTP 規格固定回 405，表示這個無狀態伺服器不提供 SSE 串流（UX-31）。
+    - '#/paths/~1api~1v1~1mcp/get/responses'

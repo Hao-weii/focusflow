@@ -1,5 +1,11 @@
 # FocusFlow 目前狀態
 
+## 2026-12-12 教師用自己的 agent 剪短片（MCP，dev，未部署）
+
+依[短影片決策 UX-31](04_Features/Short_Video/decisions.md)，教師在短影片製作頁「學生最常問的問題」區塊右上角按「使用 MCP 剪輯」，把 Claude 桌面版（OAuth 登入）、Claude Code 或 Codex（手動權杖）連到 `/api/v1/mcp`。剪法由 agent 決定：伺服器準備來源逐字稿，agent 交出選段、圖卡與字幕，伺服器用既有的原話與格式檢查後建立講稿，不呼叫 Gemini；渲染後 agent 可取回剪接點畫面、音波與響度，並給教師初版（對話內播放或 30 分鐘連結），教師看過再到網站上架。`MCP_ENABLED` 預設關閉，需和 `SHORT_SCRIPT_AUTOMATION_ENABLED` 同時開啟。11-24 完成的版本因雲端工作環境更換、未提交而遺失，12-12 依同一設計在最新 dev 重建。
+
+**上線前必做**：依[部署與連線排錯](10_Operations/deployment/部署與連線排錯.md)改 nginx，把 `/.well-known/oauth-*` 與 `openid-configuration` 轉給後端；否則桌面版 Claude 連接器連不上。
+
 ## 2026-11-25 前端串接既有 API：短片下架、管理頁改版與管理端維運（推上 main，由 deploy workflow 部署）
 
 只改前端，沿用既有後端 API：
@@ -77,7 +83,7 @@
 
 部署完成：功能修正與 worker 退出修正已合併 main（`da6564f4`），[GitHub Actions 45062351798](https://github.com/11246084/focusflow/actions/runs/45062351798) 成功，VM worker 重載、後端 QA readiness 與 Nginx API 代理檢查通過；站點及短片頁回 200，未登入課程 API 回 401，教師測試登入成功。首次部署的等待問題已在本機重現為監督程序 IPC 留住已完成工作的 worker；CLI 結束時斷開通道，部署等待迴圈相容舊程序，相關 worker 測試 23 項通過（含新增的 2 項 CLI 測試）。
 
-正式功能驗收仍受阻：部署前後各試一次「學生設備沒有 GPU 時應優先考慮哪個、為什麼」，搜尋供應商都回 `502 EMBEDDING_PROVIDER_ERROR`，尚未建立腳本或進入新的 AI 講稿檢查。不能以部署成功取代真實模型與教師成品驗收；目前僅確認上述合成 MP4 成功，未重製或發布既有 YouTube 影片。
+正式功能驗收曾受阻：部署前後各試一次「學生設備沒有 GPU 時應優先考慮哪個、為什麼」，搜尋供應商都回 `502 EMBEDDING_PROVIDER_ERROR`（2026-11-23 管理員已在後台更換 Gemini 金鑰；11-24 以學生測試帳號在 NLP入門基礎 提問，回 201、8.6 秒完成，未再出現 502，但該題回「資料庫片段不足」，回答生成與短片選段尚未重驗），尚未建立腳本或進入新的 AI 講稿檢查。不能以部署成功取代真實模型與教師成品驗收；目前僅確認上述合成 MP4 成功，未重製或發布既有 YouTube 影片。
 
 ## 2026-11-22 管理員 Gemini 用量與換鑰
 

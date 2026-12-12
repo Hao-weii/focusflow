@@ -17,6 +17,7 @@ import DashboardApp      from './components/DashboardApp';
 import { getAuthEpoch, logoutSession, isPendingFlowActive } from './api';
 import { AUTH_SESSION_STATUS, restoreAuthSession, observeAuthSession } from './authSession';
 import { readRoute, resolveSubForRole, useUrlRoute } from './utils/pageRouting';
+import { consumeAuthorizeReturn } from './utils/mcpAuthorize';
 
 function Cursor() {
   const ref = useRef(null);
@@ -52,6 +53,9 @@ export default function App() {
     const initial = readRoute('');
 
     if (session.status === AUTH_SESSION_STATUS.AUTHENTICATED) {
+      // 從 AI agent 的授權頁過來登入的，回到授權頁（UX-31）。
+      const authorizeReturn = consumeAuthorizeReturn();
+      if (authorizeReturn) { window.location.assign(authorizeReturn); return; }
       hadSession.current = true;
       setRole(session.user.role);
       setAuthenticated(true);
@@ -105,7 +109,10 @@ export default function App() {
       void restoreSession();
     }
   }), [navigate, restoreSession]);
-  const handleLogin = (r) => { hadSession.current = true; setAuthMessage(''); setRole(r); setAuthenticated(true); navigate('app', 'home'); };
+  const handleLogin = (r) => {
+    const authorizeReturn = consumeAuthorizeReturn();
+    if (authorizeReturn) { window.location.assign(authorizeReturn); return; }
+    hadSession.current = true; setAuthMessage(''); setRole(r); setAuthenticated(true); navigate('app', 'home'); };
   const handleLogout = async () => {
     try { await logoutSession(); }
     catch (error) { if (error.code !== 'STALE_AUTH_RESPONSE') setAuthMessage(`登出未完成：${error.message}`); }

@@ -54,6 +54,8 @@ const course_id = req.params.course_id;
 
 SSE 路由 `POST /conversations/:conversationId/messages/stream` 在送出標頭後直接寫入事件；其 `done` 事件仍使用既有成功回應格式，標頭前的錯誤沿用一般 JSON 錯誤處理。
 
+`POST /mcp` 是 MCP 協定端點，回應為 JSON-RPC 2.0（工具的業務錯誤放在 `result.isError`）；它在認證前的錯誤仍沿用一般 JSON 錯誤格式。`GET /mcp-previews/:token` 成功時直接回 MP4，錯誤仍用一般 JSON 格式。`/oauth/protected-resource`、`/oauth/.well-known/*`、`/oauth/jwks`、`/oauth/register`、`/oauth/token` 依 OAuth 規格回應（錯誤為 `{ error, error_description }`）；給授權頁用的 `GET／POST /oauth/authorize` 仍用統一格式。
+
 其他回應必須透過 `utils/apiResponse.js` 中的 `sendSuccess` 或 `buildErrorResponse` 產出，**不可直接 `res.json()` 自訂格式**。
 
 ### 成功回應
@@ -194,6 +196,8 @@ throw new AppError('Course not found.', 404, 'COURSE_NOT_FOUND');
 | `RECUT_TASK_CANCELLED` | 409 | 取消已在步驟間生效，恢復原版（寫入任務錯誤） |
 | `RECUT_TASK_FAILED` | 500 | 背景工作未提供自訂錯誤碼時的通用失敗原因（寫入任務錯誤） |
 | `RECUT_REPAIR_STALLED` | 422 | 同一組驗證錯誤第三次出現且仍有額度，停止修正以免耗盡共用額度；訊息附錯誤樣本（寫入任務錯誤） |
+| `RECUT_RENDER_UNAVAILABLE` | 409 | MCP 成品檢查或初版播放：目前沒有成品，或成品檔已不在主機上 |
+| `RECUT_RENDER_UNREADABLE` | 422 | MCP 成品檢查：成品長度無法讀取 |
 | `RECUT_TEXT_OVERFLOW` | — | worker 渲染前檢查：卡片文字縮到 0.6 倍仍超出卡片，固定類失敗（worker 回報） |
 | `RECUT_RENDER_AUDIO_LOWERED` | — | worker 渲染：HyperFrames 再壓低已套增益的音訊超過 0.5 dB，固定類失敗（worker 回報） |
 | `RECUT_COMPLETION_FAILED` | — | 渲染結果已收下，但建立成品持續失敗（每分鐘最多計一次，連續 10 次以上且超過一個租約時間；例如檔案遺失、核准或同意已改變）；渲染工作改記為失敗並通知教師重新製作（寫入渲染工作錯誤） |
@@ -253,6 +257,9 @@ throw new AppError('Course not found.', 404, 'COURSE_NOT_FOUND');
 | `LINE_BINDING_CHANGED` | 409 | 處理期間帳號的 LINE 綁定被另一個請求改變，要重新開始連結 |
 | `SHORT_ASSET_NOT_FOUND` | 404 | 短影片成品不存在 |
 | `SHORT_SCRIPT_GENERATION_FAILED` | 502 | 腳本生成的 LLM provider 呼叫失敗 |
+| `MCP_TOKEN_LIMIT_EXCEEDED` | 409 | 教師已有 5 筆有效的 MCP 連線（手動權杖與 OAuth 授權合計），要先撤銷才能再建立手動權杖 |
+| `MCP_TOKEN_NOT_FOUND` | 404 | 要撤銷的 MCP 連線不存在或不屬於呼叫者 |
+| `METHOD_NOT_ALLOWED` | 405 | `GET /mcp`：這個無狀態 MCP 伺服器不提供 SSE 串流 |
 | `INTERNAL_SERVER_ERROR` | 500 | 未預期的伺服器錯誤 |
 
 Phase 2-2 階層式檢索內部使用的 `PARENT_*` 錯誤碼（如 `PARENT_SEARCH_TIMEOUT`、`PARENT_INDEX_MISSING`）只寫入 `runtime.hierarchicalRetrieval` 診斷並觸發 Leaf fallback，不直接回給 client，定義見 `parentSearch.service.js`。

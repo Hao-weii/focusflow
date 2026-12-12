@@ -55,6 +55,8 @@ tags:
       例外：`/api/v1/courses/{courseId}/short-*` 會先經過課程路由的身分驗證，未帶 token 時回 `401`。
 
       既有 Short Script 回應沿用 MongoDB 文件格式，識別欄位為 `_id`，並帶有 Mongoose 的 `__v`；缺少 productionMode 時讀為 avatar。recut 最小 API 另使用明確欄位 mapper，任務識別為 `id`。
+  - name: MCP
+    description: 教師用自己的 agent（Claude 桌面版、Claude Code、Codex）透過 MCP 製作原片剪輯短片（短影片決策 UX-31）。`MCP_ENABLED` 與 `SHORT_SCRIPT_AUTOMATION_ENABLED` 都開啟才存在，否則回 404。
   - name: LINE Webhook
     description: |
       LINE Platform 的 `integration-facing` webhook callback 入口。
@@ -6834,8 +6836,547 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ShortScriptManageForbiddenError'
+  /api/v1/mcp-tokens:
+    get:
+      tags: [MCP]
+      summary: 列出目前教師仍有效的 MCP 連線（手動權杖與 OAuth 授權）
+      description: 只回 metadata，不回權杖明文或雜湊。
+      operationId: listMcpTokens
+      responses:
+        '200':
+          description: 有效連線清單；meta.limit 為同時保留上限。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/McpToken'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [MCP]
+      summary: 建立 MCP 手動權杖
+      description: 權杖明文只在這次回應出現一次；30 天後過期，tokenVersion 遞增（改密碼、全裝置登出、停用）時全部作廢。
+      operationId: createMcpToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              additionalProperties: false
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+      responses:
+        '201':
+          description: 已建立；data.token 為明文權杖。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessBase'
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/McpToken'
+                          - type: object
+                            required: [token]
+                            properties:
+                              token:
+                                type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: MCP_TOKEN_LIMIT_EXCEEDED，已有 5 筆有效連線
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/mcp-tokens/{tokenId}:
+    delete:
+      tags: [MCP]
+      summary: 撤銷 MCP 權杖或 OAuth 授權
+      operationId: revokeMcpToken
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{16}$'
+      responses:
+        '204':
+          description: 已撤銷，立即失效
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: MCP_TOKEN_NOT_FOUND 或功能關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/mcp:
+    post:
+      tags: [MCP]
+      summary: MCP Streamable HTTP 端點（JSON-RPC 2.0）
+      description: |
+        無狀態，每個 POST 一則 JSON-RPC 訊息，一律回 application/json，不發 Mcp-Session-Id。
+        支援 initialize、ping、tools/list、tools/call、resources/list、resources/read（MCP Apps 播放器）；工具清單見短影片決策 UX-31。
+        接受 `Authorization: Bearer` 的手動權杖（ffmcp_）或 OAuth access token；未帶或無效時回 401 與 `WWW-Authenticate: Bearer resource_metadata="..."`。
+        帶 Origin 的瀏覽器請求只接受 https://claude.ai 與 https://claude.com。回應是 JSON-RPC，不是統一回應格式。
+      operationId: postMcpMessage
+      security:
+        - McpAccessToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc]
+              properties:
+                jsonrpc:
+                  type: string
+                  enum: ['2.0']
+                id:
+                  oneOf:
+                    - type: string
+                    - type: integer
+                method:
+                  type: string
+                params:
+                  type: object
+      responses:
+        '200':
+          description: JSON-RPC 回應；工具的業務錯誤放在 result.isError，不改 HTTP 狀態。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jsonrpc]
+                properties:
+                  jsonrpc:
+                    type: string
+                    enum: ['2.0']
+                  id: {}
+                  result:
+                    type: object
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: integer
+                      message:
+                        type: string
+        '202':
+          description: 收到通知或回應，不帶 body
+        '401':
+          description: 缺少或無效的權杖；帶 WWW-Authenticate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 帶不允許 Origin 的瀏覽器請求
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [MCP]
+      summary: 不提供 SSE 串流
+      operationId: getMcpStream
+      responses:
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: 固定回 405，Allow 為 POST
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/mcp-previews/{token}:
+    get:
+      tags: [MCP]
+      summary: 播放渲染好的初版短片
+      description: |
+        MCP 工具 get_recut_preview 產生的連結。路徑中的 token 本身就是憑證：30 分鐘內有效、只對一支成品有效，
+        不能當登入憑證。每次請求重查教師帳號、課程權限、目前成品與檔案。支援 Range 請求。
+      operationId: getMcpPreview
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: MP4 本體（Cache-Control 為 private, no-store）
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Range 請求的部分內容
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: 連結無效、過期、成品已更換、檔案不在主機上，或功能關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/protected-resource:
+    get:
+      tags: [MCP]
+      summary: MCP 資源中繼資料（RFC 9728）
+      description: MCP 端點回 401 時 WWW-Authenticate 的 resource_metadata 指向這裡。根目錄 /.well-known/oauth-protected-resource/api/v1/mcp 回相同內容。
+      operationId: getMcpProtectedResource
+      security: []
+      responses:
+        '200':
+          description: resource、authorization_servers 等欄位
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, authorization_servers]
+                properties:
+                  resource:
+                    type: string
+                  authorization_servers:
+                    type: array
+                    items:
+                      type: string
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/.well-known/oauth-authorization-server:
+    get:
+      tags: [MCP]
+      summary: OAuth 授權伺服器中繼資料（RFC 8414）
+      description: issuer 為 /api/v1/oauth。根目錄 /.well-known/oauth-authorization-server/api/v1/oauth 回相同內容（正式站需 nginx 轉發）。
+      operationId: getMcpAuthorizationServer
+      security: []
+      responses:
+        '200':
+          description: 端點、PKCE（S256）與授權類型
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthServerMetadata'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/.well-known/openid-configuration:
+    get:
+      tags: [MCP]
+      summary: 授權伺服器中繼資料（OpenID 路徑相容）
+      description: 與 oauth-authorization-server 相同，另含 OIDC 探索必填的 jwks_uri、subject_types_supported 與 id_token_signing_alg_values_supported。不發 id_token，jwks 為空。
+      operationId: getMcpOpenIdConfiguration
+      security: []
+      responses:
+        '200':
+          description: 同 oauth-authorization-server 並含 OIDC 必填欄位
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthServerMetadata'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/jwks:
+    get:
+      tags: [MCP]
+      summary: 空的 JWKS
+      description: OpenID 路徑探索要求 jwks_uri；本伺服器不發 id_token，固定回 {"keys":[]}。
+      operationId: getMcpOAuthJwks
+      security: []
+      responses:
+        '200':
+          description: 空金鑰組
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/register:
+    post:
+      tags: [MCP]
+      summary: 動態客戶端註冊（RFC 7591）
+      description: 只接受公開客戶端；導回網址須為 MCP_OAUTH_REDIRECT_HOSTS 的 https 網址或本機 localhost。client_id 為伺服器簽章，不落地儲存。
+      operationId: registerMcpOAuthClient
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                client_name:
+                  type: string
+                redirect_uris:
+                  type: array
+                  items:
+                    type: string
+                token_endpoint_auth_method:
+                  type: string
+                  enum: [none]
+      responses:
+        '201':
+          description: 註冊結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, redirect_uris]
+                properties:
+                  client_id:
+                    type: string
+                  client_name:
+                    type: string
+                  redirect_uris:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          description: invalid_redirect_uri 或 invalid_client_metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/token:
+    post:
+      tags: [MCP]
+      summary: 換發 access token
+      description: authorization_code（須 PKCE code_verifier）或 refresh_token（每次輪替）。access token 1 小時；授權 30 天，記在教師的 MCP 連線清單，可撤銷。
+      operationId: issueMcpOAuthToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id:
+                  type: string
+                code:
+                  type: string
+                code_verifier:
+                  type: string
+                redirect_uri:
+                  type: string
+                refresh_token:
+                  type: string
+                resource:
+                  type: string
+      responses:
+        '200':
+          description: token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, refresh_token]
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+                  refresh_token:
+                    type: string
+                  scope:
+                    type: string
+        '400':
+          description: invalid_grant、invalid_request、invalid_target 或 unsupported_grant_type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '401':
+          description: invalid_client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/oauth/authorize:
+    get:
+      tags: [MCP]
+      summary: 讀取授權要求（FocusFlow 授權頁用）
+      description: 驗證 client_id、導回網址、PKCE 與 resource，回傳要顯示給教師的客戶端名稱與導回網域。授權頁本身是前端 /oauth/authorize。
+      operationId: describeMcpAuthorization
+      parameters:
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: response_type, in: query, required: true, schema: { type: string, enum: [code] } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: resource, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: 客戶端名稱與導回網域
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          clientName:
+                            type: string
+                          redirectHost:
+                            type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [MCP]
+      summary: 教師同意或拒絕授權
+      description: 同意時建立 5 分鐘、只能用一次的授權碼；回傳要導回的網址（含 code 或 error=access_denied 與 state）。
+      operationId: decideMcpAuthorization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [params, approve]
+              properties:
+                params:
+                  type: object
+                approve:
+                  type: boolean
+      responses:
+        '200':
+          description: 導回網址
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          redirectUrl:
+                            type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: MCP_ENABLED 或 SHORT_SCRIPT_AUTOMATION_ENABLED 關閉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
+    McpAccessToken:
+      type: http
+      scheme: bearer
+      description: 教師的 MCP 手動權杖（ffmcp_）或 OAuth access token，只能用於 /api/v1/mcp。
     RecutWorkerKey:
       type: http
       scheme: bearer
@@ -7702,6 +8243,55 @@ components:
           const: true
         message:
           type: string
+    McpToken:
+      type: object
+      required: [id, label, createdAt, expiresAt, lastUsedAt, clientName, kind]
+      properties:
+        id:
+          type: string
+          pattern: '^[a-f0-9]{16}$'
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [token, oauth]
+          description: token 為手動權杖，oauth 為桌面版 Claude 等以 OAuth 登入的授權
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: [string, 'null']
+          format: date-time
+        clientName:
+          type: [string, 'null']
+          description: 最近一次連線的 MCP client（initialize 的 clientInfo.name），例如 claude-code
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        error_description:
+          type: string
+    OAuthServerMetadata:
+      type: object
+      required: [issuer, authorization_endpoint, token_endpoint]
+      properties:
+        issuer:
+          type: string
+        authorization_endpoint:
+          type: string
+        token_endpoint:
+          type: string
+        registration_endpoint:
+          type: string
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
     ErrorResponse:
       description: 所有錯誤回應共用的 envelope 格式。
       type: object

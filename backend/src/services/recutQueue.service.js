@@ -94,7 +94,7 @@ function createRecutQueue({ getSetting = defaultGetSetting, captureSettings = ()
       // 換段途中出錯（下一支原片有問題、額度用完）就回到前一次「無法回答」的結果，不把它變成失敗。
       let sourceRetries = 0; let fallback = null;
       let firstSourceError = null;
-      const canChangeSource = () => task.type === T.GENERATE && !task.input?.lockedSelection &&
+      const canChangeSource = () => [T.GENERATE, T.AGENT_SOURCE].includes(task.type) && !task.input?.lockedSelection &&
         context.data.sourceClusterKey && context.data.sourceAlternatives > 0 && sourceRetries < MAX_SOURCE_RETRIES;
       function nextSource(missingFile = false) {
         const data = context.data;
@@ -180,6 +180,14 @@ function createRecutQueue({ getSetting = defaultGetSetting, captureSettings = ()
         }
       }
       await checkCancelled(task._id);
+      // 只準備來源（UX-31）：留下來源給教師的 agent 讀，短片回到開始前的狀態，不產生版本也不通知。
+      if (task.type === T.AGENT_SOURCE) {
+        if (!context.data.sourceId) throw new AppError('Recut source preparation returned no source.', 502, 'RECUT_VALIDATION_FAILED');
+        await transitionRecut({ scriptId: task.scriptId, event: 'restore_task', taskId: task._id, baseSnapshot: task.baseSnapshot });
+        await RecutTask.findByIdAndUpdate(task._id, { $set: { status: J.SUCCEEDED, resultSourceId: context.data.sourceId,
+          finishedAt: new Date(), notifiedAt: new Date() } });
+        return;
+      }
       if (!context.data.version) throw new AppError('Recut pipeline returned no version.', 502, 'RECUT_VALIDATION_FAILED');
       if (task.input?.lockedSelection) {
         const { selectionKey } = require('./recutReviewSteps.service');
@@ -255,10 +263,11 @@ function createRecutQueue({ getSetting = defaultGetSetting, captureSettings = ()
     const key = type === T.GENERATE ? 'recut.initialCallLimit' : 'recut.modificationCallLimit';
     const callLimit = await getSetting(key);
     const minimum = type === T.GENERATE ? 3 : 2;
+    const firstVersionAllowed = [T.GENERATE, T.AGENT_SOURCE, T.AGENT_PLAN].includes(type);
     if (!Number.isSafeInteger(callLimit) || callLimit < minimum) {
       throw new AppError(`Recut call limit must be an integer >= ${minimum}.`, 503, 'RECUT_SETTING_INVALID');
     }
-    if (type !== T.GENERATE && !script.recut?.currentVersionId) {
+    if (!firstVersionAllowed && !script.recut?.currentVersionId) {
       throw new AppError('An existing recut version is required for modifications.', 409, 'RECUT_STATE_INVALID');
     }
     const task = await RecutTask.create({ scriptId: script._id, courseId: script.courseId, requestedBy,

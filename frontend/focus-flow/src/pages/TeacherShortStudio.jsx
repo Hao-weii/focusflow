@@ -15,6 +15,7 @@ import AvatarWorkspace from './AvatarWorkspace';
 import { RecutConsentGate } from './RecutConsent';
 import useRecutConsent from '../hooks/useRecutConsent';
 import { FoldGroup, PrimaryAction, StatusDot } from './recutUi';
+import McpLauncher from '../components/McpLauncher';
 
 export const SHORT_STUDIO_PAGE = 'shortStudio';
 const NEW_SHORT = '__new__';
@@ -315,7 +316,10 @@ export default function TeacherShortStudio({ onNav }) {
       <>
         <div className="rc-col rc-main">
           <section className="rc-panel rc-picker-head" aria-labelledby="rc-topics-title">
-            <h1 id="rc-topics-title" tabIndex={-1} className="rc-question">學生最常問的問題</h1>
+            <div className="rc-picker-title">
+              <h1 id="rc-topics-title" tabIndex={-1} className="rc-question">學生最常問的問題</h1>
+              <McpLauncher courseTitle={courses.find((course) => String(course._id) === String(courseId))?.title || ''} />
+            </div>
             <fieldset className="rc-pills rc-fieldset rc-mode-set" disabled={starting}>
               <legend className="rc-visually-hidden">產片方式</legend>
               {[['recut', '原片剪輯', '用你的課堂原音剪成'], ['avatar', '數位分身', '系統寫腳本，你在自己電腦製作']].map(([value, label, detail]) => (

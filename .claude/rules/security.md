@@ -30,6 +30,8 @@ paths:
 - cookie 寫入須 Origin 完全符合 `CSRF_TRUSTED_ORIGINS`，且帶 `X-Requested-With: FocusFlow`。GET／HEAD／OPTIONS 免檢；影片批次 GET 的伺服器計算、冪等狀態同步是明確例外。
 - 發 cookie 一律經 `setAuthCookie`，函式自行重驗可信 Origin。所有登入與驗證回應 no-store，瀏覽器端點不回 body JWT。
 - step-up 與敏感操作拒絕任何 Authorization，核對 typ／scope／sub／ver／sid、目前 admin 角色及期限；升為 admin 必須 step-up。錯誤密碼以 userId 獨立計數，5 次鎖 15 分鐘。
+- MCP（短影片決策 UX-31）：手動權杖（`ffmcp_`）只用於 `POST /api/v1/mcp`，不能當 session；User 的 `mcpTokens` 只存 SHA-256 雜湊與 tokenVersion，每次請求重查教師帳號，tokenVersion 遞增即全部失效。帶 Origin 的請求只接受 https://claude.ai 與 https://claude.com。初版播放連結的 token（`typ: mcp_preview`，30 分鐘、單一成品）只用於 `GET /api/v1/mcp-previews/:token`，`authenticate` 只收 `typ: session`，不能拿來登入。
+- MCP OAuth：只接受 PKCE S256 的公開客戶端，導回網址限 `MCP_OAUTH_REDIRECT_HOSTS` 的 https 與本機 localhost；`client_id` 由伺服器 HMAC 簽章、不落地；授權碼只在記憶體、5 分鐘、一次性；access token 為 `typ: mcp_access`、1 小時、`aud` 為 MCP 網址，每次重查帳號版本與授權是否仍在；refresh token（`ffmcpr_`）每次輪替，雜湊存在 `mcpTokens`（`kind: oauth`），不能當手動權杖用。
 - production 的 JWT_SECRET 必須是非範例值；`ALLOWED_ORIGINS`、`CSRF_TRUSTED_ORIGINS` 都必須設定，否則拒絕啟動。
 
 ### 角色授權

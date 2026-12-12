@@ -59,6 +59,11 @@ const userSchema = new mongoose.Schema(
       type: [new mongoose.Schema({ hash: String, createdAt: Date, expiresAt: Date,
         userAgent: String, tokenVersion: Number }, { _id: false })], default: [],
     },
+    // MCP 權杖與 OAuth 授權（UX-31）：只存雜湊，最多 5 筆、30 天；tokenVersion 遞增時全部作廢。
+    mcpTokens: {
+      type: [new mongoose.Schema({ id: String, hash: String, label: String, createdAt: Date, expiresAt: Date,
+        lastUsedAt: Date, tokenVersion: Number, clientName: String, kind: String, oauthClientId: String }, { _id: false })], default: [],
+    },
     passwordResetMail: {
       type: new mongoose.Schema({ resendCount: { type: Number, default: -1 },
         blockedUntil: { type: Date, default: null } }, { _id: false }), default: () => ({}),
