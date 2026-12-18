@@ -96,6 +96,16 @@ app.use('/health', healthRoutes);
 //   /api/v1/line/*    → line.routes.js
 //   /api/v1/videos/*  → video.routes.js
 //   /api/v1/internal/*→ internal-video.routes.js
+// MCP OAuth 的根目錄中繼資料（RFC 8414／9728 的標準位置，UX-31）。nginx 需把 /.well-known/oauth-* 與
+// /.well-known/openid-configuration 轉給後端（見部署與連線排錯）；/api/v1/oauth 下另有同內容的備用位置。
+{
+  const mcpEnv = require('./config/env');
+  const oauthController = require('./controllers/mcpOAuth.controller');
+  const enabled = (req, res, next) => (mcpEnv.mcpEnabled && mcpEnv.shortScriptAutomationEnabled ? next() : notFoundHandler(req, res, next));
+  app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/v1/mcp'], enabled, oauthController.protectedResource);
+  app.get('/.well-known/oauth-authorization-server/api/v1/oauth', enabled, oauthController.authorizationServer);
+  app.get('/.well-known/openid-configuration/api/v1/oauth', enabled, oauthController.openIdConfiguration);
+}
 app.use('/api/v1', apiRoutes);
 
 // ========== 錯誤處理 Middleware ==========

@@ -193,44 +193,48 @@ function createRecutCardsStep({ decide, renderer, loadSource = loadSourceDefault
     const audible = audibleSource(source, data.selectionResult);
     const result = await retryDecision(context, { stage: 'cards', decide, instructions: INSTRUCTIONS, responseSchema: getResponseSchema(renderer),
       input: buildCardsInput({ source, data, renderer, base, codeCardHandler }),
-      validate: async (output) => {
-        try {
-          if (!object(output) || !Array.isArray(output.scenes) || !Array.isArray(output.subtitles)
-            || Object.keys(output).some((key) => !['scenes', 'subtitles'].includes(key))) throw fail('配圖輸出欄位無效。');
-          if (output.scenes.some((scene) => !object(scene) || Object.keys(scene).some((key) => !['id', 'from', 'to', 'component', 'params', 'cues', 'stamp'].includes(key)))
-            || output.subtitles.some((subtitle) => !object(subtitle) || Object.keys(subtitle).some((key) => !['from', 'runs', 'level'].includes(key)))) throw fail('圖卡或字幕含未定義欄位，不能自行填剪接或秒數。');
-          const catalog = renderer.getComponentCatalog({ aiOnly: false });
-          let prepared = foldTransportOutput(safeClone(output), catalog.map((card) => card.name));
-          for (const scene of prepared.scenes) {
-            const component = catalog.find((c) => c.name === scene.component);
-            for (const field of component?.fields || []) {
-              if (!component.required?.includes(field) && typeof scene.params?.[field] === 'string' && !scene.params[field].trim()) delete scene.params[field];
-            }
-          }
-          if (task.type === 'generate' && !data.selectionLocked && !data.presentationScope) {
-            prepared = groundCaptions(prepared, audible, courseTerms, source, playbackTimeline(source, data.selectionResult), renderer.phraseWords);
-          }
-          // 字幕過長、圖卡秒數差一點點由程式依句子邊界修正，不再花呼叫額度。
-          prepared = autoFixCardsOutput(prepared, { source, selectionResult: data.selectionResult }).output;
-          for (let i = 0; i < prepared.scenes.length; i++) if (prepared.scenes[i].component === 'code') {
-            if (!codeCardHandler) throw fail('程式碼圖卡必須經過畫面辨識。');
-            prepared.scenes[i] = await codeCardHandler({ ...context, source, scene: prepared.scenes[i] });
-          }
-          const built = renderer.buildRecutPlan({ source, selectionResult: data.selectionResult, ...prepared, endCard: { line1: 'FocusFlow', line2: '', seconds: 1.5 },
-            modelId, audio: source.audio, theme: base?.theme || 'N2' });
-          if (built.errors?.length) return { valid: false, errors: built.errors };
-          const candidate = restrictPresentation({ plan: built.plan, theme: base?.theme || 'N2' }, data.presentationScope);
-          const validation = renderer.validatePlan(candidate.plan, { sentences: source.sentences, evidence: source });
-          if (!validation.valid) return validation;
-          const subtitleValidation = validateSubtitleSources(candidate.plan, audible, courseTerms);
-          if (!subtitleValidation.valid) return subtitleValidation;
-          return { valid: true, errors: [], plan: candidate.plan, theme: candidate.theme, cardsOutput: output };
-        } catch (error) {
-          if (['RECUT_TASK_CANCELLED', 'RECUT_CALL_LIMIT_EXCEEDED'].includes(error.code)) throw error;
-          return { valid: false, errors: [error.message] };
-        }
-      } });
+      validate: (output) => validateCardsOutput(output, { context, source, data, renderer, base, modelId, audible, codeCardHandler, courseTerms }) });
     return { plan: result.plan, theme: result.theme, cardsOutput: result.cardsOutput, modelId };
   } };
 }
-module.exports = { createRecutCardsStep, restrictPresentation, buildCardsInput, foldTransportCues, foldTransportParams, foldTransportOutput };
+// 配圖輸出的完整檢查。模型與教師自己的 agent（短影片決策 UX-31）共用，通過才組成可渲染的 plan。
+async function validateCardsOutput(output, { context = {}, source, data, renderer, base = null, modelId, audible = audibleSource(source, data.selectionResult),
+  codeCardHandler, courseTerms = [], theme = base?.theme || 'N2' }) {
+  const task = context.task || {};
+  try {
+    if (!object(output) || !Array.isArray(output.scenes) || !Array.isArray(output.subtitles)
+      || Object.keys(output).some((key) => !['scenes', 'subtitles'].includes(key))) throw fail('配圖輸出欄位無效。');
+    if (output.scenes.some((scene) => !object(scene) || Object.keys(scene).some((key) => !['id', 'from', 'to', 'component', 'params', 'cues', 'stamp'].includes(key)))
+      || output.subtitles.some((subtitle) => !object(subtitle) || Object.keys(subtitle).some((key) => !['from', 'runs', 'level'].includes(key)))) throw fail('圖卡或字幕含未定義欄位，不能自行填剪接或秒數。');
+    const catalog = renderer.getComponentCatalog({ aiOnly: false });
+    let prepared = foldTransportOutput(safeClone(output), catalog.map((card) => card.name));
+    for (const scene of prepared.scenes) {
+      const component = catalog.find((c) => c.name === scene.component);
+      for (const field of component?.fields || []) {
+        if (!component.required?.includes(field) && typeof scene.params?.[field] === 'string' && !scene.params[field].trim()) delete scene.params[field];
+      }
+    }
+    if (task.type === 'generate' && !data.selectionLocked && !data.presentationScope) {
+      prepared = groundCaptions(prepared, audible, courseTerms, source, playbackTimeline(source, data.selectionResult), renderer.phraseWords);
+    }
+    // 字幕過長、圖卡秒數差一點點由程式依句子邊界修正，不再花呼叫額度。
+    prepared = autoFixCardsOutput(prepared, { source, selectionResult: data.selectionResult }).output;
+    for (let i = 0; i < prepared.scenes.length; i++) if (prepared.scenes[i].component === 'code') {
+      if (!codeCardHandler) throw fail('程式碼圖卡必須經過畫面辨識。');
+      prepared.scenes[i] = await codeCardHandler({ ...context, source, scene: prepared.scenes[i] });
+    }
+    const built = renderer.buildRecutPlan({ source, selectionResult: data.selectionResult, ...prepared, endCard: { line1: 'FocusFlow', line2: '', seconds: 1.5 },
+      modelId, audio: source.audio, theme });
+    if (built.errors?.length) return { valid: false, errors: built.errors };
+    const candidate = restrictPresentation({ plan: built.plan, theme }, data.presentationScope);
+    const validation = renderer.validatePlan(candidate.plan, { sentences: source.sentences, evidence: source });
+    if (!validation.valid) return validation;
+    const subtitleValidation = validateSubtitleSources(candidate.plan, audible, courseTerms);
+    if (!subtitleValidation.valid) return subtitleValidation;
+    return { valid: true, errors: [], plan: candidate.plan, theme: candidate.theme, cardsOutput: output };
+  } catch (error) {
+    if (['RECUT_TASK_CANCELLED', 'RECUT_CALL_LIMIT_EXCEEDED'].includes(error.code)) throw error;
+    return { valid: false, errors: [error.message] };
+  }
+}
+module.exports = { createRecutCardsStep, validateCardsOutput, audibleSource, restrictPresentation, buildCardsInput, foldTransportCues, foldTransportParams, foldTransportOutput };

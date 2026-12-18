@@ -13,16 +13,22 @@ function createRecutPipeline({ decide, renderer, sourceOptions, loadSource, load
   const cards = createRecutCardsStep({ decide, renderer, loadSource, loadBaseVersion, codeCardHandler, courseTerms });
   const wholeCheck = createRecutWholeCheckStep({ decide, renderer, cards, selection, loadSource });
   const generate = [...(sourceSteps || []), selection, cards, wholeCheck];
-  return { cards, wholeCheck, generate, register(queue) {
+  // 教師 agent（UX-31）：只準備來源，或用 agent 交來的計畫建立版本，都不呼叫模型。
+  const agentPlan = require('./recutAgentPlan.service').createAgentPlanSteps({ renderer, courseTerms,
+    ...(loadSource ? { loadSource } : {}), ...(loadBaseVersion ? { loadBaseVersion } : {}) });
+  const agent = { renderer, courseTerms };
+  return { cards, wholeCheck, generate, agent, register(queue) {
     if (!queue?.registerSteps) throw new TypeError('Provide a recut queue.');
     const sources = sourceSteps || require('./recutSource.service').createRecutSourceSteps(sourceOptions);
     queue.registerSteps('generate', [...sources, selection, cards, wholeCheck]);
+    if (sources.length) queue.registerSteps('agent_source', sources);
+    queue.registerSteps('agent_plan', agentPlan);
     queue.registerSteps('trim_pauses', [{ id: 'recut-pause-revision-v1', stage: 'cards', run: async ({ task }) => {
       if (String(task.input.baseVersionId) !== String(task.baseSnapshot.currentVersionId)) throw new Error('講稿版本已變更。');
       return { version: task.input.version };
     } }]);
     require('./recutReviewSteps.service').registerRecutReviewSteps({ cards, wholeCheck }, queue);
-    return { cards, wholeCheck };
+    return { cards, wholeCheck, agent };
   } };
 }
 module.exports = { createRecutPipeline };

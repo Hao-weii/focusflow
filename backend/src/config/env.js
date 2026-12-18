@@ -239,6 +239,12 @@ module.exports = {
     false,
     'SHORT_SCRIPT_AUTOMATION_ENABLED',
   ),
+  // 教師用自己的 agent（Claude 桌面版、Claude Code、Codex）透過 MCP 操作原片剪輯（短影片決策 UX-31）。預設關閉，
+  // 關閉時 /mcp、/mcp-tokens、/mcp-previews 與 /oauth/* 都回 404。
+  mcpEnabled: parseBoolean(process.env.MCP_ENABLED, false, 'MCP_ENABLED'),
+  // MCP OAuth 只接受這些網域的 https 導回網址（另外一律接受本機 localhost 回呼給 CLI agent）。
+  mcpOAuthRedirectHosts: String(process.env.MCP_OAUTH_REDIRECT_HOSTS || 'claude.ai,claude.com')
+    .split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
   // 教育開放資料延伸推薦的總開關（國家教育研究院愛學網）。預設關閉，關閉時
   // POST /api/v1/qa/extended-resources 回 404，不影響 /qa/ask 與 LINE 問答。
   openDataExtensionEnabled: parseBoolean(

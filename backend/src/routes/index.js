@@ -41,6 +41,8 @@ router.use('/conversations', conversationRoutes);
 router.use('/shorts', shortsRoutes);
 // 掛在 '/' 之下，路徑同時涵蓋 /courses/:courseId/short-scripts 與 /short-scripts/:scriptId。
 // 必須排在 videoRoutes 之前——videoRoutes 也掛 '/'，會先吃掉未匹配的路徑。
+// MCP（UX-31）同樣掛在 '/'，路徑為 /mcp、/mcp-tokens、/mcp-previews 與 /oauth。
+router.use('/', require('./mcp.routes'));
 router.use('/', shortScriptRoutes);
 router.use('/', videoRoutes);
 router.use('/', feedbackRoutes);

@@ -53,6 +53,8 @@ function configureRecutApplication(options) {
   configuredApplication = createRecutApplication(options);
   return configuredApplication;
 }
+// 只讀已在啟動時組好的應用，不會因為呼叫而建立新的（教師 agent 用，UX-31）。
+function peekRecutApplication() { return configuredApplication || null; }
 function getRecutApplication() {
   return configuredApplication || configureRecutApplication();
 }
@@ -64,4 +66,4 @@ function buildRecutRuntimeSnapshot({ automationEnabled = require('../config/env'
   return { automationEnabled: Boolean(automationEnabled), ready: Boolean(automationEnabled && app && !missing.length),
     hostStatus: app?.hostStatus || (app ? null : 'notStarted'), missing: automationEnabled ? missing : [] };
 }
-module.exports = { createRecutApplication, configureRecutApplication, getRecutApplication, buildRecutRuntimeSnapshot };
+module.exports = { createRecutApplication, configureRecutApplication, getRecutApplication, peekRecutApplication, buildRecutRuntimeSnapshot };
