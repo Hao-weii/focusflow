@@ -98,12 +98,30 @@ export async function copyAnswer(clipboard, answer) {
 
 export function mapConversationMessage(message) {
   const sources = message.sources || message.matches || message.segments || [];
+  const suggestedFollowUps = Array.isArray(message.suggestedFollowUps)
+    ? message.suggestedFollowUps
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+    : [];
   return {
     ...message,
     answer: message.answer || message.content || '',
     matches: sources,
+    suggestedFollowUps,
     status: message.status || 'completed',
   };
+}
+
+export function shouldShowFollowUpSuggestions(
+  messages,
+  messageIndex,
+  { loading = false, awaitingAnswer = false } = {},
+) {
+  if (loading || awaitingAnswer) return false;
+  if (!Array.isArray(messages) || messageIndex !== messages.length - 1) return false;
+  const message = messages[messageIndex];
+  if (!message || message.role !== 'assistant' || message.status !== 'completed') return false;
+  return Array.isArray(message.suggestedFollowUps) && message.suggestedFollowUps.length > 0;
 }
 
 export function getVisibleSources(sources, expanded, previewCount = SOURCE_PREVIEW_COUNT) {

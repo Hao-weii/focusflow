@@ -9,6 +9,7 @@ import {
   getVisibleSources,
   mapConversationMessage,
   scrollConversationMessageIntoView,
+  shouldShowFollowUpSuggestions,
   shouldSubmitQuestionOnKeyDown,
   toStudentCitation,
 } from '../src/pages/qaConversationUtils.js';
@@ -177,5 +178,40 @@ describe('問目前這段', () => {
     assert.deepEqual(buildQuestionPayload(CURRENT_SEGMENT_QUESTION), { content: CURRENT_SEGMENT_QUESTION });
     assert.deepEqual(buildQuestionPayload('目前最常用的演算法是什麼'), { content: '目前最常用的演算法是什麼' });
     assert.deepEqual(buildQuestionPayload(CURRENT_SEGMENT_QUESTION, { videoId: 'v', positionSec: 2 }), { content: CURRENT_SEGMENT_QUESTION, scope: 'current_segment', videoId: 'v', positionSec: 2 });
+  });
+});
+
+describe('延伸追問建議（繼續深入）', () => {
+  it('mapConversationMessage 保留並清理 suggestedFollowUps，舊訊息預設為空陣列', () => {
+    const withFollowUps = mapConversationMessage({
+      role: 'assistant',
+      content: '回答內容',
+      suggestedFollowUps: ['  追問一？ ', '', null, '追問二？'],
+    });
+    assert.deepEqual(withFollowUps.suggestedFollowUps, ['追問一？', '追問二？']);
+
+    const legacy = mapConversationMessage({ role: 'assistant', content: '舊回覆' });
+    assert.deepEqual(legacy.suggestedFollowUps, []);
+  });
+
+  it('僅在最新一則已完成的 assistant 回覆且非 loading 狀態時顯示', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: '問題一', status: 'completed' },
+      { id: 'a1', role: 'assistant', content: '回答一', status: 'completed', suggestedFollowUps: ['舊追問？'] },
+      { id: 'u2', role: 'user', content: '問題二', status: 'completed' },
+      { id: 'a2', role: 'assistant', content: '回答二', status: 'completed', suggestedFollowUps: ['新追問？'] },
+    ];
+
+    assert.equal(shouldShowFollowUpSuggestions(messages, 1), false);
+    assert.equal(shouldShowFollowUpSuggestions(messages, 2), false);
+    assert.equal(shouldShowFollowUpSuggestions(messages, 3), true);
+    assert.equal(shouldShowFollowUpSuggestions(messages, 3, { loading: true }), false);
+    assert.equal(shouldShowFollowUpSuggestions(messages, 3, { awaitingAnswer: true }), false);
+
+    const noFollowUps = [...messages.slice(0, 3), { id: 'a2', role: 'assistant', content: '拒答', status: 'completed', suggestedFollowUps: [] }];
+    assert.equal(shouldShowFollowUpSuggestions(noFollowUps, 3), false);
+
+    const failedLatest = [...messages.slice(0, 3), { id: 'a2', role: 'assistant', content: '失敗', status: 'failed', suggestedFollowUps: ['追問？'] }];
+    assert.equal(shouldShowFollowUpSuggestions(failedLatest, 3), false);
   });
 });

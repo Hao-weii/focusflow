@@ -20,6 +20,7 @@ function publicMessage(message) {
     replyToMessageId: message.replyToMessageId ? String(message.replyToMessageId) : null,
     errorCode: message.errorCode || null,
     sources: message.sources || [],
+    suggestedFollowUps: Array.isArray(message.suggestedFollowUps) ? message.suggestedFollowUps : [],
     standaloneQuestion: message.standaloneQuestion || null,
     questionId: message.questionId ? String(message.questionId) : null,
     answerRating: message.answerRating || null,
@@ -149,6 +150,7 @@ async function runQuestion({ user, conversation, userMessage, history, assistant
       replyToMessageId: userMessage._id,
       errorCode: null,
       sources,
+      suggestedFollowUps: Array.isArray(result.suggestedFollowUps) ? result.suggestedFollowUps : [],
       standaloneQuestion: contextual.standaloneQuestion,
       questionId: result.questionId || null,
       runtime,
@@ -208,6 +210,7 @@ async function runQuestion({ user, conversation, userMessage, history, assistant
       replyToMessageId: userMessage._id,
       errorCode: error?.code || 'INTERNAL_SERVER_ERROR',
       sources: [],
+      suggestedFollowUps: [],
       standaloneQuestion: contextual.standaloneQuestion,
       runtime: {
         ...(currentSegment ? { scope: 'current_segment', currentSegment: { videoId: currentSegment.videoId, positionSec: currentSegment.positionSec } } : {}),
@@ -257,6 +260,7 @@ async function sendMessage({ user, conversationId, content, scope, videoId, posi
     assistantMessage: publicMessage(assistantMessage),
     answer: assistantMessage.content,
     sources: conversationSourcesFromCitations(result?.citations),
+    suggestedFollowUps: Array.isArray(assistantMessage.suggestedFollowUps) ? assistantMessage.suggestedFollowUps : [],
     standaloneQuestion: contextual.standaloneQuestion,
     requiresContext: contextual.requiresContext,
     runtime: result?.runtime || assistantMessage.runtime || {},
@@ -305,6 +309,9 @@ async function retryMessage({ user, conversationId, userMessageId }) {
     assistantMessage: publicMessage(execution.assistantMessage),
     answer: execution.assistantMessage.content,
     sources: conversationSourcesFromCitations(execution.result?.citations),
+    suggestedFollowUps: Array.isArray(execution.assistantMessage.suggestedFollowUps)
+      ? execution.assistantMessage.suggestedFollowUps
+      : [],
     standaloneQuestion: execution.contextual.standaloneQuestion,
     requiresContext: execution.contextual.requiresContext,
     runtime: execution.result?.runtime || execution.assistantMessage.runtime || {},

@@ -114,7 +114,15 @@ async function pruneCourseFaqs(courseId) {
   }
 }
 
-async function saveFaqEntry({ courseId, question, answer, matches, clip, questionEmbedding }) {
+async function saveFaqEntry({
+  courseId,
+  question,
+  answer,
+  matches,
+  clip,
+  suggestedFollowUps = [],
+  questionEmbedding,
+}) {
   try {
     const normalizedQuestion = normalizeFaqQuestion(question);
     const trimmedAnswer = String(answer || '').trim();
@@ -132,6 +140,7 @@ async function saveFaqEntry({ courseId, question, answer, matches, clip, questio
           answer: trimmedAnswer,
           matches: Array.isArray(matches) ? matches : [],
           clip: clip || null,
+          suggestedFollowUps: Array.isArray(suggestedFollowUps) ? suggestedFollowUps : [],
           questionEmbedding: Array.isArray(questionEmbedding) ? questionEmbedding : [],
           lastAnsweredAt: new Date(),
         },
@@ -191,6 +200,7 @@ function toPublicFaq(faq) {
       jumpUrl: match.jumpUrl ?? null,
     })),
     hitCount: faq.hitCount || 0,
+    suggestedFollowUps: Array.isArray(faq.suggestedFollowUps) ? faq.suggestedFollowUps : [],
     lastHitAt: faq.lastHitAt || null,
     updatedAt: faq.updatedAt || null,
   };

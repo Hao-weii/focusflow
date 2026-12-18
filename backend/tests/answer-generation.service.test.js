@@ -15,8 +15,17 @@ const {
 const originalFetch = global.fetch;
 it('treats an off-topic reply as unanswered and removes any generated citations', () => {
   assert.ok(isNoAnswerReply(NO_ANSWER_OFF_TOPIC));
-  assert.deepEqual(parseStructuredAnswer(JSON.stringify({ answer: NO_ANSWER_OFF_TOPIC, supportingEvidenceIds: ['S1'] }), createMatches()),
-    { text: NO_ANSWER_OFF_TOPIC, supportingEvidenceIds: [] });
+  assert.deepEqual(
+    parseStructuredAnswer(
+      JSON.stringify({
+        answer: NO_ANSWER_OFF_TOPIC,
+        supportingEvidenceIds: ['S1'],
+        suggestedFollowUps: ['這門課還教什麼？'],
+      }),
+      createMatches(),
+    ),
+    { text: NO_ANSWER_OFF_TOPIC, supportingEvidenceIds: [], suggestedFollowUps: [] },
+  );
 });
 const originalConsoleError = console.error;
 
@@ -182,6 +191,24 @@ describe('buildPrompt', () => {
     assert.ok(prompt.indexOf('證據 ID：S1') < prompt.indexOf('證據 ID：S2'));
     assert.match(prompt, /證據 ID：S3[\s\S]*A 前段項目[\s\S]*證據 ID：S1[\s\S]*A 後段結論/);
   });
+
+  it('提供 courseContext 時加入課程名稱與簡介，並截斷過長內容', () => {
+    const prompt = buildPrompt('教師可以做什麼？', createMatches(), {
+      title: '網路安全與權限控管',
+      description: '這門課介紹角色權限與驗證機制。'.repeat(40),
+    });
+
+    assert.match(prompt, /課程資訊：/);
+    assert.match(prompt, /課程名稱：網路安全與權限控管/);
+    assert.match(prompt, /課程簡介：/);
+    assert.ok(prompt.includes('…'));
+    assert.match(prompt, /suggestedFollowUps/);
+  });
+
+  it('未提供 courseContext 時不額外加入課程資訊區塊', () => {
+    const prompt = buildPrompt('教師可以做什麼？', createMatches());
+    assert.equal(prompt.includes('課程資訊：'), false);
+  });
 });
 
 describe('parseStructuredAnswer', () => {
@@ -194,19 +221,74 @@ describe('parseStructuredAnswer', () => {
     assert.deepEqual(result, {
       text: '教材指出教師可以發布課程。',
       supportingEvidenceIds: ['S2'],
+      suggestedFollowUps: [],
     });
   });
 
-  it('拒答一律不攜帶證據 ID', () => {
+  it('拒答一律不攜帶證據 ID 與延伸追問', () => {
     const result = parseStructuredAnswer(JSON.stringify({
       answer: NO_ANSWER_INSUFFICIENT,
       supportingEvidenceIds: ['S1'],
+      suggestedFollowUps: ['教師可以做什麼？'],
     }), createMatches());
 
     assert.deepEqual(result, {
       text: NO_ANSWER_INSUFFICIENT,
       supportingEvidenceIds: [],
+      suggestedFollowUps: [],
     });
+
+    const undetermined = parseStructuredAnswer(JSON.stringify({
+      answer: NO_ANSWER_UNDETERMINED,
+      supportingEvidenceIds: ['S1'],
+      suggestedFollowUps: ['這段在講什麼？'],
+    }), createMatches());
+
+    assert.deepEqual(undetermined, {
+      text: NO_ANSWER_UNDETERMINED,
+      supportingEvidenceIds: [],
+      suggestedFollowUps: [],
+    });
+  });
+
+  it('清理 suggestedFollowUps：去空白、去重、濾除原問題與超長項、最多保留 2 題', () => {
+    const previousLimit = env.qaMaxQuestionLength;
+    env.qaMaxQuestionLength = 25;
+    try {
+      const result = parseStructuredAnswer(JSON.stringify({
+        answer: '教材指出教師可以發布課程。',
+        supportingEvidenceIds: ['S2'],
+        suggestedFollowUps: [
+          '   ',
+          123,
+          '教師可以做什麼？',
+          '  管理員可以管理哪些對象？  ',
+          '管理員可以管理哪些對象',
+          '這是一個故意超過二十五個字元上限所以應該要被過濾掉的延伸追問問題嗎？',
+          '學生可以存取哪些課程？',
+          '第三題不應被保留？',
+        ],
+      }), createMatches(), '教師可以做什麼');
+
+      assert.deepEqual(result.suggestedFollowUps, [
+        '管理員可以管理哪些對象？',
+        '學生可以存取哪些課程？',
+      ]);
+    } finally {
+      env.qaMaxQuestionLength = previousLimit;
+    }
+  });
+
+  it('suggestedFollowUps 缺漏、非陣列或元素無效時安全退回空陣列而不拋 502', () => {
+    for (const badValue of [undefined, null, '不是陣列', 42, [null, '', '   ', {}]]) {
+      const result = parseStructuredAnswer(JSON.stringify({
+        answer: '教材指出教師可以發布課程。',
+        supportingEvidenceIds: ['S2'],
+        ...(badValue !== undefined ? { suggestedFollowUps: badValue } : {}),
+      }), createMatches());
+
+      assert.deepEqual(result.suggestedFollowUps, []);
+    }
   });
 
   it('拒絕 answered response 的未知證據 ID', () => {
@@ -353,10 +435,52 @@ describe('answer generation service', () => {
     assert.match(capturedRequests[0].options.body, /第三段補充管理員可以管理所有使用者/);
     const requestBody = JSON.parse(capturedRequests[0].options.body);
     assert.equal(requestBody.generationConfig.responseMimeType, 'application/json');
+    assert.equal(requestBody.generationConfig.temperature, 0);
+    assert.equal(requestBody.generationConfig.topP, 0.1);
     assert.deepEqual(
       requestBody.generationConfig.responseSchema.required,
       ['answer', 'supportingEvidenceIds'],
     );
+    assert.deepEqual(
+      requestBody.generationConfig.responseSchema.properties.suggestedFollowUps,
+      { type: 'ARRAY', items: { type: 'STRING' } },
+    );
+    assert.deepEqual(result.suggestedFollowUps, []);
+  });
+
+  it('forwards courseContext and returns sanitized suggestedFollowUps from Gemini', async () => {
+    const capturedRequests = [];
+    env.qaAnswerProvider = 'gemini';
+    env.geminiApiKey = 'gemini-test-key';
+    global.fetch = async (url, options) => {
+      capturedRequests.push({ url, options });
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    answer: '教師可以發布課程。',
+                    supportingEvidenceIds: ['S2'],
+                    suggestedFollowUps: ['學生可以存取哪些課程？', '管理員能管理什麼？'],
+                  }),
+                }],
+              },
+            }],
+          });
+        },
+      };
+    };
+
+    const result = await generateAnswer('教師可以做什麼？', createMatches(), null, {
+      courseContext: { title: '系統權限設計', description: '介紹學生、教師與管理員的存取控管。' },
+    });
+
+    assert.deepEqual(result.suggestedFollowUps, ['學生可以存取哪些課程？', '管理員能管理什麼？']);
+    assert.match(capturedRequests[0].options.body, /系統權限設計/);
+    assert.match(capturedRequests[0].options.body, /介紹學生、教師與管理員的存取控管/);
   });
 
   it('uses the same structured answer parser for OpenAI', async () => {
