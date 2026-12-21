@@ -2,6 +2,7 @@ const geminiUsage = require('./geminiUsage.service');
 const AppError = require('../utils/appError');
 const env = require('../config/env');
 const logger = require('../utils/logger');
+const { fetchWithRetry } = require('../utils/providerRequest');
 
 // 短影片腳本生成與引用驗證（規格書 WO-05 / R-01 / R-06 / DR-07）。
 //
@@ -323,27 +324,43 @@ async function callGemini(prompt, { systemInstruction = SYSTEM_INSTRUCTION } = {
     );
   }
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
+  // 逾時含讀完回應本文；逾時或連不上算一次產生失敗，由外層的重試次數決定要不要再試。
+  let response;
+  try {
+    response = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiChatModel)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
       },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  );
+      { timeoutMs: env.qaAnswerTimeoutMs, retries: 0 },
+    );
+  } catch (error) {
+    throw new AppError('Short script generation provider failed.', 502, 'SHORT_SCRIPT_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
 
   if (!response.ok) {
     throw new AppError('Short script generation provider failed.', 502, 'SHORT_SCRIPT_GENERATION_FAILED');
   }
 
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new AppError('Short script generation provider failed.', 502, 'SHORT_SCRIPT_GENERATION_FAILED', {
+      timedOut: error?.name === 'TimeoutError',
+    });
+  }
   geminiUsage.record(key, 'script', env.geminiChatModel, payload.usageMetadata);
   return extractGeminiText(payload);
 }
